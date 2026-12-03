@@ -89,6 +89,14 @@ except Exception:                                   # pragma: no cover - 방어�
     hwp_rotation = None
 
 
+# 포함 그림을 '링크 이미지' 폴더의 파일로 꺼내 연결 그림으로 바꾸는 모듈(--link).
+# 번들이 빠지면 그 기능만 알리고 건너뛴다(정리 결과는 그대로).
+try:
+    import hwp_link
+except Exception:                                   # pragma: no cover - 방어적 폴백
+    hwp_link = None
+
+
 def plan_rotation_hwp(path: str):
     """바로 세울 회전 그림 계획(hwp_rotation.RotationPlan). 모듈이 없거나 실패하면 None."""
     if hwp_rotation is None:
@@ -151,7 +159,10 @@ def refine_pages_with_hangul(page_map, path: str):
 
     파일만 보고 세는 쪽 번호는 표가 여러 쪽에 걸치면 어긋난다(그 정보가 파일에 없다).
     한글은 조판 결과를 알고 있으므로, 그림이 매달린 위치를 물어보면 정확한 값을 준다.
-    한글이 없거나 느리거나 실패하면 아무 일도 일어나지 않고 추정값이 그대로 쓰인다."""
+    한글이 없거나 느리거나 실패하면 아무 일도 일어나지 않고 추정값이 그대로 쓰인다.
+    합본기가 합치기 전에 정리할 때는 건너뛴다(KSW_NO_EXACT_PAGES — 문서마다 한글을 띄우지 않게)."""
+    if os.environ.get("KSW_NO_EXACT_PAGES"):
+        return False
     try:
         from hwp_pageapi import resolve_pages
     except Exception:
@@ -303,6 +314,7 @@ WRAP_MASK = 0x7 << WRAP_SHIFT
 WRAP_BEHIND_TEXT = 2                    # 0 어울림, 1 자리 차지, 2 글 뒤로, 3 글 앞으로
 WRAP_IN_FRONT_OF_TEXT = 3
 TREAT_AS_CHAR = 0x1                     # 개체 공통 속성 0비트: 글자처럼 취급
+STG_E_FILENOTFOUND = -2147287038         # OLE 스토리지가 없음(그림 없는 문서엔 BinData가 없다)
 
 
 def _iter_ole_records(data: bytes):
@@ -1067,6 +1079,15 @@ class HwpProcessor:
             out += docinfo_data[pos:]
         return bytes(out)
 
+    @staticmethod
+    def _no_bindata(error) -> bool:
+        """그림이 하나도 없는 문서는 BinData 스토리지 자체가 없다(STG_E_FILENOTFOUND).
+        손상이 아니므로 오류가 아니라 '그림 0개'로 다룬다."""
+        code = getattr(error, "hresult", None)
+        if code is None and getattr(error, "args", None):
+            code = error.args[0]
+        return code == STG_E_FILENOTFOUND
+
     def scan(self, hwp_path: str) -> list:
         """HWP 파일 내 이미지 목록을 반환합니다. used=False면 변환에서 제외될 그림입니다."""
         images = []
@@ -1083,7 +1104,9 @@ class HwpProcessor:
                     self.STGM_READ | self.STGM_SHARE_EXCLUSIVE, None, 0
                 )
             except Exception as e:
-                emit_error(f"BinData 스토리지를 열 수 없습니다: {e}")
+                del storage                 # 임시 사본을 지울 수 있게 먼저 놓는다
+                if not self._no_bindata(e):
+                    emit_error(f"BinData 스토리지를 열 수 없습니다: {e}")
                 return images
 
             stream_names = self._enum_bindata_streams(bindata)
@@ -1142,6 +1165,7 @@ class HwpProcessor:
         # 세션과 겹치면 안 되므로 반드시 먼저 끝낸다).
         page_map = build_page_map_hwp(hwp_path)
         refine_pages_with_hangul(page_map, hwp_path)
+        self.page_map = page_map           # 연결 그림 만들기(--link)가 한글이 알려준 쪽을 다시 쓴다
 
         # 회전된 그림을 바로 세울 계획도 BodyText를 읽기만 하므로 COM 세션 전에 세운다.
         # 픽셀은 아래 루프에서 돌려 두고(rotated/rot_copies), 문서 쪽 수정은 루프가 끝난 뒤
@@ -1160,7 +1184,17 @@ class HwpProcessor:
                 self.STGM_READWRITE | self.STGM_SHARE_EXCLUSIVE, None, 0
             )
         except Exception as e:
-            emit_error(f"BinData 스토리지를 열 수 없습니다: {e}")
+            del storage                     # 임시 사본을 지울 수 있게 먼저 놓는다
+            if self._current_tmp_path:
+                try:
+                    os.remove(self._current_tmp_path)
+                except OSError:
+                    pass
+                self._current_tmp_path = None
+            if self._no_bindata(e):
+                emit_error("문서에 그림이 없어 정리할 것이 없습니다.")
+            else:
+                emit_error(f"BinData 스토리지를 열 수 없습니다: {e}")
             return
 
         stream_names = self._enum_bindata_streams(bindata)
@@ -1855,6 +1889,45 @@ def emit_wrap(moved: dict, page_fields_of):
                      **page_fields_of(name)})
 
 
+def link_output(processor, output_path: str):
+    """정리가 끝난 결과 문서의 포함 그림을 '링크 이미지' 폴더로 꺼내 연결 그림으로 바꾼다(--link).
+
+    파일 이름의 쪽은 결과 문서로 새로 만든 쪽 지도에서 얻되, 정리 전에 한글이 알려 준 정확한
+    쪽이 있으면 그것을 옮겨 쓴다(본문이 같아 그림이 매달린 좌표가 그대로다)."""
+    if hwp_link is None:
+        _print_json({"event": "linkDone", "linked": 0,
+                     "error": "링크 모듈이 없어 건너뛰었습니다 — 그림은 문서에 그대로 있습니다."})
+        return
+    is_hwpx = isinstance(processor, HwpxProcessor)
+    try:
+        page_map = build_page_map_hwpx(output_path) if is_hwpx else build_page_map_hwp(output_path)
+        if not hasattr(page_map, "is_unused"):          # 쪽 계산 모듈이 빠진 폴백
+            page_map = None
+    except Exception:
+        page_map = None
+    source_map = getattr(processor, "page_map", None)
+    if page_map is not None and source_map is not None:
+        hwp_link.reuse_exact_pages(page_map, getattr(source_map, "anchor_pages", None))
+    try:
+        link = hwp_link.link_hwpx if is_hwpx else hwp_link.link_hwp
+        result = link(output_path, page_map, detect_format)
+    except Exception as e:
+        _print_json({"event": "linkDone", "linked": 0,
+                     "error": f"링크 걸기 실패 — 그림은 문서에 그대로 둡니다: {e}"})
+        return
+    for pic in result["pictures"]:
+        # 파일 이름이 실제 쪽(문서의 몇 번째 쪽)으로 붙으므로 로그 칩도 실제 쪽으로 보낸다.
+        # 인쇄 번호가 다르면 printedPage로 따로 알린다(칩 툴팁).
+        fields = _page_fields([(physical, physical) for _, physical in pic.pages], pic.note)
+        if pic.pages and pic.pages[0][0] != pic.pages[0][1]:
+            fields["printedPage"] = pic.pages[0][0]
+        _print_json({"event": "link", "name": pic.name, "from": pic.label, **fields})
+    _print_json({"event": "linkDone", "linked": len(result["pictures"]),
+                 "folder": result["folder"], "folderPath": result["folderPath"],
+                 "kept": [f"{name} ({fmt})" for name, fmt in result["kept"]][:30],
+                 "unused": result["unused"]})
+
+
 def emit_done(total_converted: int, total_skipped: int):
     _print_json({
         "event": "done",
@@ -1910,6 +1983,14 @@ def get_processor(file_path: str):
 # ─────────────────────────────────────────
 
 def main():
+    # 한글 합본기: 이 exe를 함께 쓰지만 인자 체계가 달라(--input 없음) 먼저 갈라 보낸다.
+    if len(sys.argv) >= 3 and sys.argv[1] in ("--merge", "--merge-scan"):
+        from hwp_merge import main as merge_main
+        code = merge_main(sys.argv[1], sys.argv[2])
+        sys.stdout.flush()
+        # 한글이 응답하지 않아 버려 둔 COM 스레드가 종료를 붙잡지 않도록 즉시 끝낸다.
+        os._exit(code)
+
     try:
         try:
             import pythoncom
@@ -1925,6 +2006,8 @@ def main():
         parser.add_argument("--scan", action="store_true", help="스캔 모드 (이미지 목록만 반환)")
         parser.add_argument("--size-adjust", action="store_true",
                             help="변환 후 사이즈 조정 적용 (확대/축소 비율 큰 축을 100%로, JPG 용량 절감)")
+        parser.add_argument("--link", action="store_true",
+                            help="정리 후 포함 그림을 '링크 이미지' 폴더로 꺼내 연결 그림으로 바꿈")
 
         args = parser.parse_args()
 
@@ -1947,6 +2030,14 @@ def main():
             if not args.output:
                 emit_error("변환 모드에서는 --output 인자가 필요합니다.")
                 sys.exit(1)
+            if args.link and os.path.isfile(args.output):
+                # 이전 실행의 결과가 남아 있으면 이번 정리가 아무것도 쓰지 않은 경우(그림 없는 HWP 등)
+                # 그 옛 파일을 연결 그림으로 바꾸게 된다. 어차피 새로 덮어쓸 파일이므로 먼저 지운다.
+                try:
+                    os.remove(args.output)
+                except OSError:
+                    pass
+            stale_output = os.path.isfile(args.output)   # 지우지 못한(열려 있는) 옛 결과
             if isinstance(processor, HwpxProcessor):
                 processor.convert(input_path, args.output, args.mode)
                 # HWPX: 변환이 끝난 출력 zip에 후처리로 사이즈 조정
@@ -1962,6 +2053,12 @@ def main():
             else:
                 # HWP(OLE): COM 세션 안에서 변환 직후 사이즈 조정(WMF 윈도우 익스텐트가 필요)
                 processor.convert(input_path, args.output, args.mode, size_adjust=args.size_adjust)
+            # 연결 그림: 정리(변환·사이즈·회전)가 모두 끝난 결과 문서에 마지막으로 적용
+            if args.link and stale_output:
+                _print_json({"event": "linkDone", "linked": 0,
+                             "error": "이전 결과 파일이 열려 있어 링크를 걸지 않았습니다 — 한글에서 닫고 다시 하세요."})
+            elif args.link and os.path.isfile(args.output):
+                link_output(processor, args.output)
 
         sys.exit(0)
     except Exception as e:

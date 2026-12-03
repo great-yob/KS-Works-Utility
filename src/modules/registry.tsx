@@ -1,7 +1,8 @@
-import { FileText, Image as ImageIcon, FileType } from "lucide-react";
+import { HwpImageIcon, HwpMergeIcon, ImageConvertIcon, PdfCompressIcon } from "../components/AppIcons";
 import PdfCompressor from "../pages/PdfCompressor";
 import ImageConverter from "../pages/ImageConverter";
 import HwpImageConverter from "../pages/HwpImageConverter";
+import HwpMerger from "../pages/HwpMerger";
 import type { UtilityModule } from "./types";
 
 /**
@@ -19,15 +20,23 @@ export const modules: UtilityModule[] = [
     id: "hwp-image-converter",
     path: "/",
     label: "삽입그림 정리기",
-    icon: FileType,
+    icon: HwpImageIcon,
     accent: "teal",
     Component: HwpImageConverter,
+  },
+  {
+    id: "hwp-merger",
+    path: "/merge",
+    label: "한글 합본기",
+    icon: HwpMergeIcon,
+    accent: "emerald",
+    Component: HwpMerger,
   },
   {
     id: "image-converter",
     path: "/image",
     label: "이미지 변환기",
-    icon: ImageIcon,
+    icon: ImageConvertIcon,
     accent: "indigo",
     Component: ImageConverter,
   },
@@ -35,7 +44,7 @@ export const modules: UtilityModule[] = [
     id: "pdf-compressor",
     path: "/pdf",
     label: "PDF 압축기",
-    icon: FileText,
+    icon: PdfCompressIcon,
     accent: "blue",
     Component: PdfCompressor,
   },

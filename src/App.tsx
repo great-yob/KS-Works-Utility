@@ -52,13 +52,13 @@ export default function App() {
         </div>
 
         {/* Sidebar (LNB) */}
-        <div className="w-44 bg-white/[0.02] border-r border-white/5 backdrop-blur-3xl flex flex-col pt-8 pb-4 relative z-50">
+        <div className="w-52 bg-white/[0.02] border-r border-white/5 backdrop-blur-3xl flex flex-col pt-8 pb-4 relative z-50">
           <div className="px-4 mb-8 draggable">
             <img
               src={logo}
               alt="utility"
               draggable={false}
-              className="w-28 select-none pointer-events-none"
+              className="w-32 select-none pointer-events-none"
             />
           </div>
 
@@ -72,12 +72,12 @@ export default function App() {
                   to={mod.path}
                   end={mod.path === "/"}
                   className={({ isActive }) =>
-                    `flex items-center gap-2 px-3 py-3 rounded-xl transition-all duration-300 text-sm ${
+                    `flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all duration-300 text-base ${
                       isActive ? ACCENT_ACTIVE[mod.accent] : INACTIVE
                     }`
                   }
                 >
-                  <Icon className="w-5 h-5 shrink-0" />
+                  <Icon className="w-[30px] h-[30px] shrink-0" />
                   <span>{mod.label}</span>
                 </NavLink>
               );
@@ -88,8 +88,8 @@ export default function App() {
           <UpdateNotice />
 
           <div className="px-4 mt-auto">
-            <div className="text-[11px] text-slate-500">© kim daekyung</div>
-            <div className="text-[10px] text-slate-600 font-mono mt-1">version {__APP_VERSION__}</div>
+            <div className="text-[13px] text-slate-500">© kim daekyung</div>
+            <div className="text-[13px] text-slate-600 font-mono mt-1">version {__APP_VERSION__}</div>
           </div>
         </div>
 
@@ -104,14 +104,14 @@ export default function App() {
                 className="w-7 h-7 rounded-full flex items-center justify-center bg-white/5 hover:bg-white/10 text-slate-400 transition-colors"
                 title="최소화"
               >
-                <Minus className="w-3.5 h-3.5" />
+                <Minus className="w-[18px] h-[18px]" />
               </button>
               <button
                 onClick={closeApp}
                 className="w-7 h-7 rounded-full flex items-center justify-center bg-white/5 hover:bg-red-500/20 text-slate-400 hover:text-red-400 transition-colors"
                 title="닫기"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-[18px] h-[18px]" />
               </button>
             </div>
           </div>

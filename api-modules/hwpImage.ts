@@ -1,6 +1,6 @@
 import type { Express } from "express";
 import type { ApiModule } from "./types";
-import { getHwpWorkerPath, getResourcePath } from "./shared";
+import { getHwpWorkerCommand } from "./shared";
 import { spawn, execFile } from "child_process";
 import path from "path";
 import fs from "fs";
@@ -16,24 +16,6 @@ const execFileAsync = util.promisify(execFile);
  *   POST /api/hwp-image/scan    — 문서 내 이미지 목록 스캔
  *   POST /api/hwp-image/convert — 이미지 JPG 변환 (NDJSON 스트리밍)
  */
-
-/**
- * 개발 모드에서 Python 스크립트를 직접 실행할 수 있는 경로를 반환합니다.
- * 패키지된 앱에서는 PyInstaller exe를 사용합니다.
- */
-function getHwpWorkerCommand(): { cmd: string; isPython: boolean } {
-  const exePath = getHwpWorkerPath();
-  if (fs.existsSync(exePath)) {
-    return { cmd: exePath, isPython: false };
-  }
-  // 개발 모드 fallback: python 직접 실행
-  const pyScript = path.join(process.cwd(), "python_worker", "hwp_worker.py");
-  if (fs.existsSync(pyScript)) {
-    return { cmd: pyScript, isPython: true };
-  }
-  // 그래도 없으면 exe 경로 반환 (에러는 런타임에 발생)
-  return { cmd: exePath, isPython: false };
-}
 
 export const hwpImageModule: ApiModule = {
   id: "hwp-image-converter",
@@ -56,11 +38,7 @@ export const hwpImageModule: ApiModule = {
           return res.status(400).json({ error: "HWP 또는 HWPX 파일만 지원합니다." });
         }
 
-        const worker = getHwpWorkerCommand();
-        const args = worker.isPython
-          ? [worker.cmd, "--scan", "--input", filePath]
-          : ["--scan", "--input", filePath];
-        const cmd = worker.isPython ? "python" : worker.cmd;
+        const { cmd, args } = getHwpWorkerCommand(["--scan", "--input", filePath]);
 
         // 수백 MB급 HWP는 워커가 임시 복사 후 여는 구조라 30초로는 부족할 수 있다
         const { stdout, stderr } = await execFileAsync(cmd, args, {
@@ -116,7 +94,8 @@ export const hwpImageModule: ApiModule = {
 
     /**
      * POST /api/hwp-image/convert
-     * Body: { path: string, mode: "selective"|"all" }
+     * Body: { path: string, mode: "selective"|"all", sizeAdjust?: boolean, link?: boolean }
+     * link: 정리한 뒤 문서 안의 그림을 "링크 이미지" 폴더로 꺼내 연결 그림으로 바꿈(UI '링크 걸기').
      * 응답: NDJSON 스트리밍
      */
     app.post("/api/hwp-image/convert", async (req, res) => {
@@ -124,6 +103,7 @@ export const hwpImageModule: ApiModule = {
         const filePath: string = req.body.path;
         const mode: string = req.body.mode || "selective";
         const sizeAdjust: boolean = req.body.sizeAdjust === true;
+        const link: boolean = req.body.link === true;
 
         if (!filePath || !fs.existsSync(filePath)) {
           return res.status(400).json({ error: "파일을 찾을 수 없습니다." });
@@ -134,17 +114,16 @@ export const hwpImageModule: ApiModule = {
           return res.status(400).json({ error: "HWP 또는 HWPX 파일만 지원합니다." });
         }
 
-        // 출력 경로: 원본 옆에 "변환_원본이름.hwp/hwpx"
+        // 출력 경로: 원본 옆에 "변환_원본이름.hwp/hwpx". 링크 걸기를 켜면 그림이 빠진 다른 문서가
+        // 되므로 "(변환+링크) 원본이름.hwp/hwpx"로 따로 저장한다(그림이 든 변환본을 덮어쓰지 않게).
         const dir = path.dirname(filePath);
         const baseName = path.basename(filePath, ext);
-        const outputPath = path.join(dir, `변환_${baseName}${ext}`);
+        const outputPath = path.join(dir, link ? `(변환+링크) ${baseName}${ext}` : `변환_${baseName}${ext}`);
 
-        const worker = getHwpWorkerCommand();
-        const args = worker.isPython
-          ? [worker.cmd, "--input", filePath, "--output", outputPath, "--mode", mode]
-          : ["--input", filePath, "--output", outputPath, "--mode", mode];
-        if (sizeAdjust) args.push("--size-adjust");
-        const cmd = worker.isPython ? "python" : worker.cmd;
+        const workerArgs = ["--input", filePath, "--output", outputPath, "--mode", mode];
+        if (sizeAdjust) workerArgs.push("--size-adjust");
+        if (link) workerArgs.push("--link");
+        const { cmd, args } = getHwpWorkerCommand(workerArgs);
 
         res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
         res.setHeader("Transfer-Encoding", "chunked");

@@ -1,6 +1,12 @@
 import React, { useState, useRef, DragEvent } from "react";
 import { FileText, Sliders, Terminal, AlertCircle, FileUp, CheckCircle, RotateCcw, FolderOpen } from "lucide-react";
 import { ActiveFileState, TargetOption } from "../types";
+import ResetButton from "../components/ResetButton";
+import LogView, { fromText, type LogTone } from "../components/LogView";
+
+/** 서버가 "[태그] 내용"으로 주는 압축 로그의 색. */
+const pdfTone = (tag: string): LogTone =>
+  tag === "완료" ? "success" : tag === "한계" ? "warn" : tag === "오류" ? "fail" : "info";
 
 const TARGET_OPTIONS: TargetOption[] = [
   { id: "2mb", label: "2 MB", value: 2, badge: "가벼운 전송" },
@@ -211,9 +217,10 @@ export default function PdfCompressor() {
 
       {/* ===== 옵션 ===== */}
       <section className="bg-black/20 border border-white/5 rounded-2xl p-4 flex flex-col min-h-0">
-        <h3 className="text-white/40 text-[10px] font-bold uppercase tracking-widest mb-3 flex items-center gap-2 shrink-0">
-          <Sliders className="w-3.5 h-3.5 text-blue-400" /> 옵션
-        </h3>
+        <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-3 flex items-center gap-2 shrink-0">
+          <Sliders className="w-[18px] h-[18px] text-blue-400" /> 옵션
+          <ResetButton onClick={resetOptions} title="옵션 초기화" />
+          </h3>
         <div className="flex-1 overflow-auto terminal-scroll pr-1 -mr-1">
           <div className="grid grid-cols-1 gap-2">
             {TARGET_OPTIONS.map((option) => (
@@ -227,8 +234,8 @@ export default function PdfCompressor() {
                     : "bg-white/5 border-transparent hover:bg-white/10 text-slate-300 font-medium"
                   }`}
               >
-                <span className="block text-sm">{option.label}</span>
-                <span className="text-[10px] opacity-70">{option.badge}</span>
+                <span className="block text-base">{option.label}</span>
+                <span className="text-[13px] opacity-70">{option.badge}</span>
               </button>
             ))}
           </div>
@@ -244,28 +251,23 @@ export default function PdfCompressor() {
                 value={customSize}
                 disabled={busy}
                 onChange={(e) => setCustomSize(e.target.value)}
-                className="bg-black/40 border border-white/10 rounded-lg py-1.5 px-3 text-sm focus:outline-none focus:border-blue-400 text-blue-300 w-full no-drag"
+                className="bg-black/40 border border-white/10 rounded-lg py-1.5 px-3 text-base focus:outline-none focus:border-blue-400 text-blue-300 w-full no-drag"
                 placeholder="MB"
               />
-              <span className="text-[10px] text-slate-400 mt-1 block">MB 단위로 입력</span>
+              <span className="text-[13px] text-slate-400 mt-1 block">MB 단위로 입력</span>
             </div>
           )}
         </div>
-        <button
-          onClick={resetOptions}
-          className="mt-3 shrink-0 w-full py-2 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 hover:text-slate-200 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors no-drag"
-        >
-          <RotateCcw className="w-3 h-3" /> 옵션 초기화
-        </button>
       </section>
 
       {/* ===== Right: 파일(2) / 결과(3) ===== */}
-      <div className="grid grid-rows-[2fr_3fr] gap-4 min-h-0">
+      <div className="grid grid-rows-[minmax(0,2fr)_minmax(0,5fr)] gap-4 min-h-0">
 
         {/* ----- 파일 ----- */}
         <section className="bg-white/[0.03] border border-white/5 rounded-2xl p-4 flex flex-col min-h-0">
-          <h3 className="text-white/40 text-[10px] font-bold uppercase tracking-widest mb-2 flex items-center gap-2 shrink-0">
-            <FileText className="w-3.5 h-3.5 text-blue-400" /> 파일
+          <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
+            <FileText className="w-[18px] h-[18px] text-blue-400" /> 파일
+            <ResetButton onClick={resetFiles} disabled={busy} title="파일 초기화" />
           </h3>
 
           <div className="flex-1 flex flex-col min-h-0">
@@ -283,16 +285,16 @@ export default function PdfCompressor() {
               >
                 <input id="file-input" type="file" ref={fileInputRef} onChange={handleFileChange} accept=".pdf,application/pdf" className="hidden" />
                 <FileUp className="w-7 h-7 text-blue-400 mb-1.5" />
-                <p className="text-white text-xs font-medium">PDF 드래그 또는 클릭</p>
-                <p className="text-slate-500 text-[10px] mt-0.5">최대 500MB</p>
+                <p className="text-white text-sm font-medium">PDF 드래그 또는 클릭</p>
+                <p className="text-slate-500 text-[13px] mt-0.5">최대 500MB</p>
               </div>
             ) : (
               <div className="flex-1 flex flex-col gap-2 min-h-0 justify-center">
                 <div className="flex items-center gap-2 bg-white/5 rounded-xl p-2.5 min-w-0">
                   <FileText className="w-7 h-7 text-blue-400 shrink-0" />
                   <div className="min-w-0 text-left">
-                    <p className="text-white text-xs font-semibold truncate">{fileState.name}</p>
-                    <p className="text-slate-400 text-[10px]">{formatSize(fileState.size)}</p>
+                    <p className="text-white text-sm font-semibold truncate">{fileState.name}</p>
+                    <p className="text-slate-400 text-[13px]">{formatSize(fileState.size)}</p>
                   </div>
                 </div>
                 {fileState.status === "selected" && (
@@ -304,30 +306,24 @@ export default function PdfCompressor() {
                   </button>
                 )}
                 {fileState.status === "compressing" && (
-                  <p className="text-amber-400 text-xs text-center animate-pulse">압축 진행 중…</p>
+                  <p className="text-amber-400 text-sm text-center animate-pulse">압축 진행 중…</p>
                 )}
                 {fileState.status === "success" && (
-                  <p className="text-emerald-400 text-xs text-center flex items-center justify-center gap-1">
-                    <CheckCircle className="w-3.5 h-3.5" /> 완료
+                  <p className="text-emerald-400 text-sm text-center flex items-center justify-center gap-1">
+                    <CheckCircle className="w-[18px] h-[18px]" /> 완료
                   </p>
                 )}
               </div>
             )}
           </div>
 
-          <button
-            onClick={resetFiles}
-            disabled={busy}
-            className="mt-2 shrink-0 w-full py-2 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed text-slate-400 hover:text-slate-200 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors no-drag"
-          >
-            <RotateCcw className="w-3 h-3" /> 파일 초기화
-          </button>
         </section>
 
         {/* ----- 진행 및 결과 ----- */}
         <section className="bg-white/[0.03] border border-white/5 rounded-2xl p-4 flex flex-col min-h-0">
-          <h3 className="text-white/40 text-[10px] font-bold uppercase tracking-widest mb-2 flex items-center gap-2 shrink-0">
-            <Terminal className="w-3.5 h-3.5 text-blue-400" /> 진행 및 결과
+          <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
+            <Terminal className="w-[18px] h-[18px] text-blue-400" /> 진행 및 결과
+            <ResetButton onClick={resetResult} disabled={busy} title="결과 초기화" />
           </h3>
 
           {/* status block (compact) */}
@@ -339,59 +335,47 @@ export default function PdfCompressor() {
                     <circle cx="40" cy="40" r={R} className="stroke-white/10" strokeWidth="6" fill="transparent" />
                     <circle cx="40" cy="40" r={R} className="stroke-amber-400" strokeWidth="6" fill="transparent" strokeDasharray={C} strokeDashoffset={C * (1 - progress / 100)} strokeLinecap="round" />
                   </svg>
-                  <div className="absolute inset-0 flex items-center justify-center font-bold text-base">{progress}%</div>
+                  <div className="absolute inset-0 flex items-center justify-center font-bold text-lg">{progress}%</div>
                 </div>
-                <p className="text-amber-400 text-sm font-semibold animate-pulse">최적화 엔진 실행 중…</p>
+                <p className="text-amber-400 text-base font-semibold animate-pulse">최적화 엔진 실행 중…</p>
               </div>
             )}
             {fileState.status === "success" && fileState.result && (
               <div className="flex flex-wrap items-center justify-center gap-2">
-                <span className="flex items-center gap-1 text-emerald-400 font-bold text-sm"><CheckCircle className="w-5 h-5" /> 압축 성공</span>
-                <span className="bg-white/5 px-2.5 py-1 rounded-lg text-xs text-slate-300">원본 {formatSize(fileState.result.originalSize)}</span>
-                <span className="bg-emerald-500/10 text-emerald-300 px-2.5 py-1 rounded-lg text-xs font-semibold">결과 {formatSize(fileState.result.compressedSize)}</span>
+                <span className="flex items-center gap-1 text-emerald-400 font-bold text-base"><CheckCircle className="w-5 h-5" /> 압축 성공</span>
+                <span className="bg-white/5 px-2.5 py-1 rounded-lg text-sm text-slate-300">원본 {formatSize(fileState.result.originalSize)}</span>
+                <span className="bg-emerald-500/10 text-emerald-300 px-2.5 py-1 rounded-lg text-sm font-semibold">결과 {formatSize(fileState.result.compressedSize)}</span>
               </div>
             )}
             {fileState.status === "error" && (
               <div className="flex flex-col items-center gap-1 text-center">
                 <AlertCircle className="w-7 h-7 text-red-400" />
-                <p className="text-slate-400 text-xs px-2">{fileState.errorMessage}</p>
+                <p className="text-slate-400 text-sm px-2">{fileState.errorMessage}</p>
               </div>
             )}
             {(fileState.status === "idle" || fileState.status === "selected") && (
-              <p className="text-slate-600 text-xs text-center px-2">
+              <p className="text-slate-600 text-sm text-center px-2">
                 {fileState.status === "selected" ? "‘압축 시작’을 누르면 결과가 표시됩니다" : "파일을 추가하면 시작할 수 있습니다"}
               </p>
             )}
           </div>
 
           {/* log window */}
-          <div className="flex-1 min-h-0 bg-black/30 border border-white/5 rounded-xl p-3 overflow-auto terminal-scroll font-mono text-[11px] leading-relaxed">
-            {fileState.result?.logs && fileState.result.logs.length ? (
-              fileState.result.logs.map((l, i) => (
-                <div key={i} className="text-slate-300 whitespace-pre-wrap break-all">{l}</div>
-              ))
-            ) : (
-              <span className="text-slate-600">로그가 여기에 표시됩니다…</span>
-            )}
-          </div>
+          <LogView
+            entries={(fileState.result?.logs || []).map((l: string) => fromText(l, pdfTone))}
+            accent="blue"
+          />
 
           {/* actions */}
           <div className="flex gap-2 mt-3 shrink-0">
             {fileState.status === "success" && savedFolder && (
               <button
                 onClick={() => openFolderPath(savedFolder)}
-                className="flex-1 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors no-drag"
+                className="flex-1 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors no-drag"
               >
-                <FolderOpen className="w-3.5 h-3.5" /> 폴더 열기
+                <FolderOpen className="w-[18px] h-[18px]" /> 폴더 열기
               </button>
             )}
-            <button
-              onClick={resetResult}
-              disabled={busy}
-              className="flex-1 py-2 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed text-slate-400 hover:text-slate-200 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors no-drag"
-            >
-              <RotateCcw className="w-3 h-3" /> 결과 초기화
-            </button>
           </div>
         </section>
 

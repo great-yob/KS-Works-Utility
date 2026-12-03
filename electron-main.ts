@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, screen } from 'electron';
 import path from 'path';
 import os from 'os';
 import fs from 'fs';
@@ -81,9 +81,15 @@ async function createWindow() {
     // Start the express server
     const port = await startServer(app.getAppPath());
 
+    // 설계 크기는 1200×800(1080p 125% 배율 화면의 작업 영역에도 들어감). 더 작은 화면에서는
+    // 창과 화면 전체를 같은 비율로 줄여(zoomFactor) 레이아웃이 깨지지 않게 한다.
+    const DESIGN = { width: 1200, height: 800 };
+    const area = screen.getPrimaryDisplay().workAreaSize;
+    const zoom = Math.min(1, (area.width - 24) / DESIGN.width, (area.height - 24) / DESIGN.height);
+
     const win = new BrowserWindow({
-      width: 944,
-      height: 704,
+      width: Math.round(DESIGN.width * zoom),
+      height: Math.round(DESIGN.height * zoom),
       frame: false,
       transparent: true,
       resizable: false,
@@ -94,6 +100,7 @@ async function createWindow() {
       webPreferences: {
         nodeIntegration: false,
         contextIsolation: true,
+        zoomFactor: zoom,
         preload: path.join(__dirname, 'preload.cjs')
       }
     });

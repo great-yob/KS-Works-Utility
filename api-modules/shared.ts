@@ -50,6 +50,24 @@ export function getHwpWorkerPath(): string {
   return getResourcePath("hwp_worker", "hwp_worker.exe");
 }
 
+/**
+ * How to launch the HWP worker with the given arguments. Uses the bundled exe
+ * whenever it exists (even in dev); otherwise falls back to running
+ * python_worker/hwp_worker.py with `python` in dev.
+ */
+export function getHwpWorkerCommand(args: string[]): { cmd: string; args: string[] } {
+  const exePath = getHwpWorkerPath();
+  if (fs.existsSync(exePath)) {
+    return { cmd: exePath, args };
+  }
+  const pyScript = path.join(process.cwd(), "python_worker", "hwp_worker.py");
+  if (fs.existsSync(pyScript)) {
+    return { cmd: "python", args: [pyScript, ...args] };
+  }
+  // 그래도 없으면 exe 경로 그대로 (실행 오류는 호출한 쪽에서 알린다)
+  return { cmd: exePath, args };
+}
+
 /** Shared scratch directory for all utilities. Created on import. */
 export const tempDir = path.join(os.tmpdir(), "pdf-compressor-temp");
 if (!fs.existsSync(tempDir)) {

@@ -41,7 +41,8 @@ app.post("/api/compress", upload.single("file"), async (req, res) => {
     const targetBytes = targetMB * 1024 * 1024;
 
     const logs: string[] = [];
-    logs.push(`[1단계] Ghostscript PDF 엔진 분석 시작 (원본 대략: ${(originalSize / (1024 * 1024)).toFixed(2)} MB)`);
+    const mb = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    logs.push(`[시작] 원본 ${mb(originalSize)} → 목표 ${targetMB} MB 이하`);
 
     const ratio = targetBytes / originalSize;
     
@@ -57,20 +58,34 @@ app.post("/api/compress", upload.single("file"), async (req, res) => {
     }
 
     const gsPath = getGhostscriptPath();
-    let currentSize = originalSize;
-    let outputPath = "";
-    
+
+    // 시도마다 결과 파일을 남겨 두고, 목표 안에 든 것 중 가장 큰 것(= 화질이 가장 좋은 것)을 고른다.
+    // 목표를 넘은 설정이 나오면 그 뒤로는 '목표 안 최선'과 '넘은 설정' 사이를 반씩 좁혀 간다 —
+    // 넘었다고 크게 깎았다가 다시 올리며 마지막 시도를 그대로 쓰던 방식은 앞서 나온 더 좋은 결과를 버렸다.
+    type Attempt = { n: number; dpi: number; q: number; size: number; file: string; line: number };
+    let best: Attempt | null = null;      // 목표 안에서 가장 큰 결과
+    let smallest: Attempt | null = null;  // 목표 안에 든 게 없을 때 쓸 가장 작은 결과
+    let over: { dpi: number; q: number } | null = null; // 목표를 넘은 가장 낮은 설정
+    const tried = new Set<string>();
+    const removeFile = (f?: string) => {
+      if (f && fs.existsSync(f)) try { fs.unlinkSync(f); } catch { /* 임시 파일 — 무시 */ }
+    };
+    const mid = (a: number, b: number) => Math.round((a + b) / 2);
+    // 목표 안 최선과 넘은 설정의 차이가 이만큼 이하면 더 좁혀도 화질 차이가 없다 — 그만둔다.
+    const closeEnough = (a: { dpi: number; q: number }, b: { dpi: number; q: number }) =>
+      Math.abs(a.dpi - b.dpi) <= 3 && Math.abs(a.q - b.q) <= 3;
+
     let currentDpi = config.dpi;
     let currentJpegQ = config.jpegQ;
     let attempt = 0;
 
     while (attempt < 10) {
+      const key = `${currentDpi}/${currentJpegQ}`;
+      if (tried.has(key)) break; // 더 좁힐 틈이 없음
+      tried.add(key);
       attempt++;
-      logs.push(`[설정] 렌더링 시도 ${attempt}: ${currentDpi} DPI / Color / JPEG ${currentJpegQ}`);
 
-      const outputFilename = `compressed_${Date.now()}_${attempt}.pdf`;
-      outputPath = path.join(tempDir, outputFilename);
-        
+      const outputPath = path.join(tempDir, `compressed_${Date.now()}_${attempt}.pdf`);
       const gsArgs = [
         "-sDEVICE=pdfwrite",
         "-dCompatibilityLevel=1.4",
@@ -96,51 +111,91 @@ app.post("/api/compress", upload.single("file"), async (req, res) => {
 
       try {
         await execFileAsync(gsPath, gsArgs, { maxBuffer: 1024 * 1024 * 100 });
-        const stat = fs.statSync(outputPath);
-        currentSize = stat.size;
-          
-        logs.push(`[결과] 변환 후 크기: ${(currentSize / (1024 * 1024)).toFixed(2)} MB`);
-
-        if (currentSize <= targetBytes) {
-          const ratio = targetBytes / currentSize;
-          // We are under the target. If we are within 10% of the target, or have tried 6 times, or reached max quality (300 DPI), we stop.
-          if (ratio < 1.10 || attempt >= 6 || currentDpi >= 300) {
-            logs.push(`[성공] 목표 용량(${targetMB} MB) 이하 최고 화질 달성 성공!`);
-            break;
-          } else {
-            logs.push(`[재시도] 여유 용량 있음. 최고 화질을 위해 해상도를 상향 조정하여 다시 렌더링합니다.`);
-            // Scale UP safely
-            const dpiFactor = 1 + (Math.sqrt(ratio) - 1) * 0.7; // 70% of the calculated increase
-            const jpegFactor = 1 + (ratio - 1) * 0.7;
-            
-            const nextDpi = Math.floor(currentDpi * dpiFactor);
-            currentDpi = Math.min(300, nextDpi > currentDpi ? nextDpi : currentDpi + 2);
-            
-            const nextJpeg = Math.floor(currentJpegQ * jpegFactor);
-            currentJpegQ = Math.min(95, nextJpeg > currentJpegQ ? nextJpeg : currentJpegQ + 2);
-          }
-        } else {
-          // Over target. Scale DOWN.
-          if (attempt < 8) {
-            logs.push(`[재시도] 용량 초과. 목표에 근접하도록 해상도를 하향 조정하여 다시 렌더링합니다.`);
-            const ratio = targetBytes / currentSize;
-            const dpiFactor = Math.sqrt(ratio) * 0.95; // 5% extra reduction
-            const jpegFactor = ratio * 0.95;
-            
-            const nextDpi = Math.floor(currentDpi * dpiFactor);
-            currentDpi = Math.max(10, nextDpi < currentDpi ? nextDpi : currentDpi - 2);
-            
-            const nextJpeg = Math.floor(currentJpegQ * jpegFactor);
-            currentJpegQ = Math.max(5, nextJpeg < currentJpegQ ? nextJpeg : currentJpegQ - 2);
-          } else {
-            logs.push(`[한계] 컬러 유지 한도 내에서 최대한 압축했으나 ${targetMB}MB에 도달하지 못했습니다.`);
-            break;
-          }
-        }
       } catch (e: any) {
         console.error("Ghostscript execution failed:", e);
+        removeFile(best?.file);
+        removeFile(smallest?.file);
         throw new Error("Ghostscript 변환 중 오류가 발생했습니다: " + e.message);
       }
+
+      const size = fs.statSync(outputPath).size;
+      const cur: Attempt = { n: attempt, dpi: currentDpi, q: currentJpegQ, size, file: outputPath, line: logs.length };
+      const attemptLine = `[시도 ${attempt}] ${currentDpi} DPI · JPEG ${currentJpegQ} → ${mb(size)}`;
+
+      if (size <= targetBytes) {
+        if (!best || size > best.size) {
+          removeFile(best?.file);
+          best = cur;
+        } else {
+          removeFile(outputPath);
+        }
+        removeFile(smallest?.file);
+        smallest = null;
+
+        const room = targetBytes / size;
+        if (room < 1.10 || (currentDpi >= 300 && currentJpegQ >= 95)) {
+          logs.push(attemptLine);
+          break;
+        }
+        if (over && closeEnough(cur, over)) {
+          logs.push(attemptLine);
+          break;
+        }
+        logs.push(`${attemptLine} (여유 → 화질 올림)`);
+        if (over) {
+          currentDpi = mid(currentDpi, over.dpi);
+          currentJpegQ = mid(currentJpegQ, over.q);
+        } else {
+          const dpiFactor = 1 + (Math.sqrt(room) - 1) * 0.7; // 계산된 증가분의 70%만
+          const jpegFactor = 1 + (room - 1) * 0.7;
+          const nextDpi = Math.floor(currentDpi * dpiFactor);
+          currentDpi = Math.min(300, nextDpi > currentDpi ? nextDpi : currentDpi + 2);
+          const nextJpeg = Math.floor(currentJpegQ * jpegFactor);
+          currentJpegQ = Math.min(95, nextJpeg > currentJpegQ ? nextJpeg : currentJpegQ + 2);
+        }
+      } else {
+        if (best) {
+          removeFile(outputPath);
+        } else if (!smallest || size < smallest.size) {
+          removeFile(smallest?.file);
+          smallest = cur;
+        } else {
+          removeFile(outputPath);
+        }
+        over = { dpi: currentDpi, q: currentJpegQ };
+
+        if (best && closeEnough(best, over)) {
+          logs.push(attemptLine);
+          break;
+        } else if (best) {
+          logs.push(`${attemptLine} (초과 → 사이로 좁힘)`);
+          currentDpi = mid(best.dpi, currentDpi);
+          currentJpegQ = mid(best.q, currentJpegQ);
+        } else if (attempt < 8) {
+          logs.push(`${attemptLine} (초과 → 낮춤)`);
+          const ratio = targetBytes / size;
+          const dpiFactor = Math.sqrt(ratio) * 0.95; // 5% 더 줄임
+          const jpegFactor = ratio * 0.95;
+          const nextDpi = Math.floor(currentDpi * dpiFactor);
+          currentDpi = Math.max(10, nextDpi < currentDpi ? nextDpi : currentDpi - 2);
+          const nextJpeg = Math.floor(currentJpegQ * jpegFactor);
+          currentJpegQ = Math.max(5, nextJpeg < currentJpegQ ? nextJpeg : currentJpegQ - 2);
+        } else {
+          logs.push(attemptLine);
+          break;
+        }
+      }
+    }
+
+    const chosen = best ?? smallest;
+    if (!chosen) throw new Error("압축 결과가 만들어지지 않았습니다.");
+    const outputPath = chosen.file;
+    const currentSize = chosen.size;
+    logs[chosen.line] = logs[chosen.line].replace(/ \(.*\)$/, "") + " ✓";
+    if (!best) {
+      logs.push(`[한계] 최대한 압축했지만 목표 ${targetMB} MB에 못 미침`);
+    } else if (chosen.n !== attempt) {
+      logs.push(`[선택] 목표 안에서 화질이 가장 좋은 시도 ${chosen.n} 결과를 씀`);
     }
 
     // Determine final download path and check if originalPath was provided
@@ -159,7 +214,7 @@ app.post("/api/compress", upload.single("file"), async (req, res) => {
         fs.copyFileSync(outputPath, finalSavedPath);
         savedDirectly = true;
         finalFileName = newFileName;
-        logs.push(`[저장 완료] 원본 위치에 저장되었습니다: ${newFileName}`);
+        logs.push(`[완료] ${newFileName} · ${mb(currentSize)}`);
       } catch (e) {
         console.error("Failed to copy to original dir:", e);
       }
@@ -170,7 +225,7 @@ app.post("/api/compress", upload.single("file"), async (req, res) => {
       fs.unlinkSync(file.path);
     }
 
-    logs.push(`[최종] 산출 결과: ${(currentSize / (1024 * 1024)).toFixed(2)} MB`);
+    if (!savedDirectly) logs.push(`[완료] ${mb(currentSize)}`);
 
     res.json({
       success: true,

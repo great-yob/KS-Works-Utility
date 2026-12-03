@@ -196,6 +196,7 @@ class PageMap:
         # OLE: 스트림 번호 → (그림 번호, ...). 키는 문서가 적는 그림 번호라, 스트림 이름으로
         # 찾을 때 이 표를 거친다(bin_item_streams 참고). 비어 있으면 같은 번호로 본다.
         self.stream_items: dict = {}
+        self.anchor_pages: dict = {}  # 한글이 알려준 (문단,글자) → (인쇄, 실제 쪽)
 
     def lookup(self, *keys):
         for key in keys:
@@ -276,19 +277,28 @@ def _add_entries(page_map: PageMap, key, entries: list, anchors: list = None):
 def apply_exact_pages(page_map: PageMap, resolver) -> bool:
     """한글이 알려준 정확한 쪽으로 갈아끼웁니다. resolver([(문단,글자)]) → [쪽] | None.
 
-    한글이 주는 값은 인쇄 쪽 번호라 (인쇄, 물리) 구분이 사라지므로 두 값을 같게 둡니다.
-    근사 표시(approx_from)도 해제합니다 — 더 이상 추정이 아니기 때문입니다."""
+    쪽은 (인쇄 번호, 실제 쪽) 쌍이다. 실제 쪽을 못 받았으면(None, 또는 예전처럼 숫자 하나)
+    인쇄 번호로 대신한다. 근사 표시(approx_from)도 해제합니다 — 더 이상 추정이 아니기 때문입니다.
+    받은 값은 anchor_pages에 남겨 둔다 — 같은 본문을 가진 결과 파일(연결 그림 만들기)에서
+    한글을 다시 띄우지 않고 그대로 쓰기 위해서."""
     if not page_map.anchors:
         return False
     unique = sorted({a for anchors in page_map.anchors.values() for a in anchors})
     pages = resolver(unique)
     if not pages:
         return False
-    lookup = dict(zip(unique, pages))
+    lookup = {}
+    for anchor, page in zip(unique, pages):
+        if isinstance(page, (tuple, list)):
+            printed, physical = page
+            lookup[anchor] = (int(printed), int(physical) if physical else int(printed))
+        else:
+            lookup[anchor] = (int(page), int(page))
     for key, anchors in page_map.anchors.items():
-        resolved = sorted({lookup[a] for a in anchors if a in lookup})
+        resolved = sorted({lookup[a] for a in anchors if a in lookup}, key=lambda e: (e[1], e[0]))
         if resolved:
-            page_map.pages[key] = [(pg, pg) for pg in resolved[:MAX_PAGES_PER_IMAGE]]
+            page_map.pages[key] = resolved[:MAX_PAGES_PER_IMAGE]
+    page_map.anchor_pages = lookup
     page_map.approx_from = None
     page_map.exact = True
     return True
@@ -578,6 +588,24 @@ def _hwpx_manifest(zf: zipfile.ZipFile) -> dict:
     return out
 
 
+def _hwpx_ref_reasons(name: str, text: str) -> list:
+    """XML 한 파일의 그림 참조 → [(binaryItemIDRef, 쓰임새)].
+
+    header.xml의 참조를 통째로 '본문 밖'으로 보면 표·문단 배경 그림이 모두 그렇게 찍힌다
+    (실측: 경영실적보고서 HWPX 그림 22개 중 19개가 header.xml의 borderFill). 그래서 그 참조가
+    borderFill 안이면 채우기, bullet 안이면 글머리로 가른다."""
+    refs = [(m.start(), m.group(1)) for m in re.finditer(r'binaryItemIDRef="([^"]+)"', text)]
+    if not refs:
+        return []
+    if re.search(r"section\d+\.xml$", name, re.I):
+        return [(ref, REASON_FILL) for _pos, ref in refs]
+    spans = []
+    for kind, reason in (("borderFill", REASON_FILL), ("bullet", REASON_BULLET)):
+        for m in re.finditer(r"<(?:\w+:)?%s\b.*?</(?:\w+:)?%s>" % (kind, kind), text, re.S):
+            spans.append((m.start(), m.end(), reason))
+    return [(ref, next((r for s, e, r in spans if s <= pos < e), REASON_OUTSIDE)) for pos, ref in refs]
+
+
 def build_page_map_hwpx(hwpx_path: str) -> PageMap:
     """HWPX의 그림 → 쪽/사용 여부. 키는 BinData 파일명(소문자)과 binaryItemIDRef 둘 다."""
     page_map = PageMap()
@@ -599,10 +627,9 @@ def build_page_map_hwpx(hwpx_path: str) -> PageMap:
                 except Exception:
                     continue
                 # 구역 XML 안인데 쪽을 못 매긴 참조는 대개 그림 채우기(<hc:imgBrush>)이고,
-                # 바탕쪽·머리말 파일의 참조는 본문 밖이다. 쪽이 잡히면 이 표시는 무시된다.
-                in_section = bool(re.search(r"section\d+\.xml$", name, re.I))
-                reason = REASON_FILL if in_section else REASON_OUTSIDE
-                for ref in re.findall(r'binaryItemIDRef="([^"]+)"', text):
+                # header.xml의 참조는 테두리/배경(borderFill = 그림 채우기)·그림 글머리표다.
+                # 그 밖(바탕쪽 등)은 본문 밖. 쪽이 잡히면 이 표시는 무시된다.
+                for ref, reason in _hwpx_ref_reasons(name, text):
                     page_map.mark_used(ref.lower(), reason)
                     filename = id_to_file.get(ref)
                     if filename:

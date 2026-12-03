@@ -1,5 +1,4 @@
 import type { ComponentType } from "react";
-import type { LucideIcon } from "lucide-react";
 
 /** Accent colors supported by the sidebar. Add new ones to ACCENT_ACTIVE in App.tsx. */
 export type AccentColor = "blue" | "indigo" | "emerald" | "teal" | "amber" | "rose";
@@ -15,8 +14,8 @@ export interface UtilityModule {
   path: string;
   /** Sidebar label (Korean UI). */
   label: string;
-  /** lucide-react icon shown in the sidebar. */
-  icon: LucideIcon;
+  /** Sidebar icon (src/components/AppIcons.tsx — colour SVGs in the KS-Office mini-app style). */
+  icon: ComponentType<{ className?: string }>;
   /** Accent color for the active nav state. */
   accent: AccentColor;
   /** The page component rendered at `path`. */

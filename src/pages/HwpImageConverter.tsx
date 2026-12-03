@@ -7,7 +7,11 @@ import {
   CheckCircle,
   RotateCcw,
   FolderOpen,
+  Link2,
+  Check,
 } from "lucide-react";
+import ResetButton from "../components/ResetButton";
+import LogView, { log, type LogEntry } from "../components/LogView";
 
 /* ─────────────── 타입 ─────────────── */
 
@@ -31,33 +35,6 @@ const formatLabel = (img: ImageInfo) => (img.nameExt ? `${img.format}(.${img.nam
 
 type ConvertMode = "selective" | "all";
 
-/**
- * 로그 한 줄.
- *  - tone  : 색상 계열. 실패/오류는 붉은 계열로 한눈에 띄게 합니다.
- *  - page  : 그림이 원본 문서에서 놓인 쪽 번호(워커가 레이아웃 정보로 계산).
- *            쪽도 쓰임새도 없으면 칩을 아예 그리지 않습니다.
- */
-type LogTone = "info" | "success" | "fail" | "size" | "rotate" | "layout";
-
-type LogEntry = {
-  tag: string;
-  text: string;
-  tone: LogTone;
-  withPage?: boolean;
-  page?: number;          // 문서에 인쇄되는 쪽 번호
-  physicalPage?: number;  // 문서의 몇 번째 쪽 ('새 번호로 시작' 때문에 다를 때만)
-  pages?: number[];       // 같은 그림이 여러 곳에 쓰인 경우
-  pageNote?: string;      // 쪽을 못 매기는 쓰임새('채우기' 등)
-  pageApprox?: boolean;   // 여러 쪽에 걸친 표 뒤라 쪽 번호가 근사치
-};
-
-const log = (
-  tag: string,
-  text: string,
-  tone: LogTone = "info",
-  extra: Partial<LogEntry> = {}
-): LogEntry => ({ tag, text, tone, ...extra });
-
 type HwpState = {
   status: "idle" | "ready" | "scanned" | "converting" | "success" | "error";
   filePath: string;
@@ -70,6 +47,7 @@ type HwpState = {
   skippedCount: number;
   outputDir: string;
   outputPath: string;
+  linkedCount: number; // 링크를 건 그림 수(추가 기능 '링크 걸기')
   errorMessage?: string;
   logs: LogEntry[];
 };
@@ -86,6 +64,7 @@ const INITIAL_STATE: HwpState = {
   skippedCount: 0,
   outputDir: "",
   outputPath: "",
+  linkedCount: 0,
   logs: [],
 };
 
@@ -107,10 +86,10 @@ const CLEANUP_OPTIONS: {
   mode: ConvertMode;
   sizeAdjust: boolean;
 }[] = [
-  { id: "all-size", label: "전체 정리 (JPG+사이즈)", desc: "모든 이미지 한번에 정리", mode: "all", sizeAdjust: true },
-  { id: "all-format", label: "전체 정리 (JPG)", desc: "모든 이미지 형식만 정리", mode: "all", sizeAdjust: false },
-  { id: "sel-size", label: "선택 정리 (JPG+사이즈)", desc: "문제 이미지만 한번에 정리", mode: "selective", sizeAdjust: true },
-  { id: "sel-format", label: "선택 정리 (JPG)", desc: "문제 이미지 형식만 정리", mode: "selective", sizeAdjust: false },
+  { id: "sel-format", label: "선택 정리 (JPG)", desc: "문제 그림만 JPG로 정리", mode: "selective", sizeAdjust: false },
+  { id: "sel-size", label: "선택 정리 (JPG+사이즈)", desc: "문제 그림만 JPG + 용량 줄이기", mode: "selective", sizeAdjust: true },
+  { id: "all-format", label: "전체 정리 (JPG)", desc: "모든 그림 JPG로 정리", mode: "all", sizeAdjust: false },
+  { id: "all-size", label: "전체 정리 (JPG+사이즈)", desc: "모든 그림 JPG + 용량 줄이기", mode: "all", sizeAdjust: true },
 ];
 
 const DEFAULT_OPTION: OptionId = "sel-format";
@@ -127,69 +106,45 @@ function countTargets(images: ImageInfo[], mode: ConvertMode): number {
   return used.filter((img) => img.rotated || img.nameExt || !EXCLUDE_SELECTIVE.has(img.format)).length;
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-/* ─────────────── 로그 표시 ─────────────── */
-
-/** 로그 줄 전체 / 대괄호 태그 / 쪽 칩의 색상 (실패는 붉은 계열로 즉시 눈에 띄게) */
-const LOG_STYLES: Record<LogTone, { row: string; tag: string; chip: string }> = {
-  info: { row: "text-slate-300", tag: "text-slate-500", chip: "bg-white/10 ring-white/15" },
-  success: { row: "text-slate-300", tag: "text-teal-400/90", chip: "bg-teal-400/20 ring-teal-400/30" },
-  size: { row: "text-slate-300", tag: "text-amber-400/90", chip: "bg-amber-400/20 ring-amber-400/30" },
-  rotate: { row: "text-slate-300", tag: "text-violet-400/90", chip: "bg-violet-400/20 ring-violet-400/30" },
-  layout: { row: "text-slate-300", tag: "text-sky-400/90", chip: "bg-sky-400/20 ring-sky-400/30" },
-  fail: {
-    row: "text-red-300 bg-red-500/10 border-l-2 border-red-400/70 pl-1.5 -ml-1.5 rounded-r",
-    tag: "text-red-400 font-bold",
-    chip: "bg-red-500/30 ring-red-400/40",
-  },
-};
-
-/** 칩 공통 모양 — 알약형, 볼드 없음, 줄 높이를 고정해 위아래 줄과 겹치지 않게 합니다. */
-const CHIP_BASE =
-  "shrink-0 inline-block px-1.5 rounded-full ring-1 text-[10px] leading-[15px] tabular-nums text-white";
-
 /** 칩에 한 번에 늘어놓을 쪽 수. 배경 그림처럼 수십 곳에 쓰이면 줄이 너무 길어집니다. */
 const MAX_LISTED_PAGES = 6;
 
 /**
- * 그림이 원본 한글 문서에서 놓인 쪽 칩("3p").
- * 값은 **문서에 인쇄되는 쪽 번호**입니다('새 번호로 시작' 반영). 같은 그림이 여러 곳에
- * 쓰이면 쪽을 나열하고("3, 13, 45p"), 여러 쪽에 걸친 표 뒤라 값을 장담할 수 없으면
- * 물결표를 붙입니다("109p~").
+ * 그림이 원본 한글 문서에서 놓인 쪽 칩("3p"). 값은 문서에 인쇄되는 쪽 번호('새 번호로 시작'
+ * 반영). 여러 곳에 쓰이면 나열하고("3, 13, 45p"), 여러 쪽에 걸친 표 뒤라 장담할 수 없으면
+ * 물결표("109p~"). 쪽을 매길 수 없는 쓰임새(그림 채우기·글머리표 등)는 하늘색 메모 칩.
  */
-function PageChip({
-  page,
-  pages,
-  pageNote,
-  pageApprox,
-  tone,
-}: {
-  page?: number;
-  pages?: number[];
-  pageNote?: string;
-  pageApprox?: boolean;
-  tone: LogTone;
-}) {
-  if (typeof page !== "number") {
-    // 쪽을 매길 수 없는 쓰임새(적용된 곳을 찾지 못한 그림 채우기, 그림 글머리표, 바탕쪽 등).
-    // 실제로 쓰이는 그림이므로 변환은 그대로 하고, 어디에 쓰이는지만 알려 줍니다.
-    if (!pageNote) return null;
-    return <span className={`${CHIP_BASE} bg-sky-400/15 ring-sky-400/25`}>{pageNote}</span>;
+function pageInfo(data: any): Partial<LogEntry> {
+  if (typeof data.page !== "number") {
+    return data.pageNote ? { chip: data.pageNote, chipTone: "layout", chipTitle: "쪽에 놓이지 않는 쓰임새" } : {};
   }
-  const all = pages && pages.length > 1 ? pages : [page];
+  const all: number[] = Array.isArray(data.pages) && data.pages.length > 1 ? data.pages : [data.page];
   const shown = all.slice(0, MAX_LISTED_PAGES).join(", ");
   const rest = all.length > MAX_LISTED_PAGES ? ` 외 ${all.length - MAX_LISTED_PAGES}곳` : "";
-  return (
-    <span className={`${CHIP_BASE} ${LOG_STYLES[tone].chip}`}>
-      {shown}p{pageApprox ? "~" : ""}
-      {rest}
-    </span>
-  );
+  return {
+    chip: `${shown}p${data.pageApprox ? "~" : ""}${rest}`,
+    chipTitle: data.physicalPage ? `문서의 ${data.physicalPage}번째 쪽` : "원본 문서의 쪽",
+  };
+}
+
+/** 스캔 요약 한 줄 — 그림 수·형식별 개수·변환 대상. 옵션을 바꾸면 이 줄만 다시 만든다. */
+function scanLine(images: ImageInfo[], targets: number): LogEntry {
+  if (!images.length) return log("스캔", "문서에 삽입된 그림 없음");
+  const counts: Record<string, number> = {};
+  images.forEach((img) => {
+    const key = formatLabel(img);
+    counts[key] = (counts[key] || 0) + 1;
+  });
+  const summary = Object.entries(counts)
+    .map(([fmt, cnt]) => `${fmt} ${cnt}`)
+    .join(" · ");
+  return log("스캔", `그림 ${images.length}개 (${summary}) → 변환 대상 ${targets}개`);
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 /* ─────────────── 컴포넌트 ─────────────── */
@@ -197,6 +152,9 @@ function PageChip({
 export default function HwpImageConverter() {
   const [state, setState] = useState<HwpState>(INITIAL_STATE);
   const [optionId, setOptionId] = useState<OptionId>(DEFAULT_OPTION);
+  // 추가 기능 '링크 걸기': 정리한 결과 문서의 그림을 '링크 이미지' 폴더로 꺼내 연결 그림으로 바꿈.
+  // 켜면 결과 파일 이름도 '(변환+링크) 원본이름'으로 따로 저장된다(서버가 정함).
+  const [linkOut, setLinkOut] = useState(false);
   const [dragActive, setDragActive] = useState(false);
 
   // 선택된 정리 옵션에서 백엔드로 보낼 변환 범위(mode)와 사이즈 조정 여부를 파생합니다.
@@ -236,7 +194,7 @@ export default function HwpImageConverter() {
       filePath,
       fileName,
       fileType: ext,
-      logs: [log("준비", `${fileName} 파일이 추가되었습니다. '시작' 버튼을 누르면 작업을 진행합니다.`)],
+      logs: [],
     }));
   };
 
@@ -278,10 +236,7 @@ export default function HwpImageConverter() {
       setState((prev) => ({
         ...prev,
         targetCount: newTarget,
-        logs: [
-          ...prev.logs.filter((l) => l.tag !== "대상"),
-          log("대상", `변환 대상: ${newTarget}개`),
-        ],
+        logs: prev.logs.map((l) => (l.tag === "스캔" ? scanLine(prev.images, newTarget) : l)),
       }));
     }
   };
@@ -294,7 +249,6 @@ export default function HwpImageConverter() {
     setState((prev) => ({
       ...prev,
       status: "converting", // 스캔 중에도 진행 중 상태로 표시
-      logs: [...prev.logs, log("스캔", "문서 내 이미지를 분석 중...")],
     }));
 
     try {
@@ -307,47 +261,35 @@ export default function HwpImageConverter() {
 
       if (data.success && data.images) {
         const targetCount = countTargets(data.images, mode);
-        const formatCounts: Record<string, number> = {};
-        data.images.forEach((img: ImageInfo) => {
-          const key = formatLabel(img);
-          formatCounts[key] = (formatCounts[key] || 0) + 1;
-        });
-
-        const summary = Object.entries(formatCounts)
-          .map(([fmt, cnt]) => `${fmt}:${cnt}`)
-          .join(", ");
         const mismatched = (data.images as ImageInfo[]).filter((img) => img.nameExt && img.used !== false);
 
         // 스캔 결과 저장 후 바로 변환 시작
+        const scanLogs: LogEntry[] = [
+          ...state.logs.filter((l) => l.tag !== "스캔" && l.tag !== "확장자"), // 다시 시작해도 한 번만
+          scanLine(data.images, targetCount),
+          ...(mismatched.length > 0
+            ? [log("확장자", `이름과 실제 형식이 다른 그림 ${mismatched.length}개 → .jpg로 맞춤`)]
+            : []),
+        ];
         setState((prev) => ({
           ...prev,
           status: "scanned", // 임시로 scanned 상태를 거침
           images: data.images,
           targetCount,
           totalCount: data.images.length,
-          logs: [
-            ...prev.logs,
-            log("스캔 완료", `전체 ${data.images.length}개 이미지 (${summary})`),
-            ...(mismatched.length > 0
-              ? [
-                  log(
-                    "확장자",
-                    `이름과 실제 형식이 다른 그림 ${mismatched.length}개 — 포토샵 등에서 열리지 않으므로 .jpg로 맞춥니다`,
-                  ),
-                ]
-              : []),
-            log("대상", `변환 대상: ${targetCount}개`),
-          ],
+          logs: scanLogs,
         }));
 
-        if (targetCount > 0) {
+        if (targetCount > 0 || linkOut) {
+          // 변환할 그림이 없어도 링크 걸기가 켜져 있으면 진행한다.
           // 상태 업데이트를 기다렸다가 변환 트리거 (timeout으로 약간의 딜레이)
-          setTimeout(() => triggerConversion(targetCount), 100);
+          // 이 클로저의 state.logs는 스캔 전 것이라, 스캔 줄을 직접 넘긴다.
+          setTimeout(() => triggerConversion(targetCount, scanLogs), 100);
         } else {
           setState((prev) => ({
             ...prev,
             status: "success",
-            logs: [...prev.logs, log("안내", "변환 대상 이미지가 없습니다.")],
+            logs: [...prev.logs, log("안내", "변환할 그림 없음")],
           }));
         }
       } else {
@@ -368,23 +310,23 @@ export default function HwpImageConverter() {
 
   /* ── 변환 시작 ── */
 
-  const triggerConversion = async (tCount?: number) => {
+  const triggerConversion = async (tCount?: number, baseLogs?: LogEntry[]) => {
     const targets = tCount !== undefined ? tCount : state.targetCount;
-    if (!state.filePath || targets === 0) return;
+    if (!state.filePath || (targets === 0 && !linkOut)) return;
 
     setState((prev) => ({
       ...prev,
       status: "converting",
       convertedCount: 0,
       skippedCount: 0,
-      logs: [...prev.logs, log("시작", `${state.fileName} 이미지 변환을 시작합니다...`)],
+      linkedCount: 0,
     }));
 
     try {
       const response = await fetch("/api/hwp-image/convert", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: state.filePath, mode, sizeAdjust }),
+        body: JSON.stringify({ path: state.filePath, mode, sizeAdjust, link: linkOut }),
       });
 
       const reader = response.body?.getReader();
@@ -396,7 +338,10 @@ export default function HwpImageConverter() {
       let outputDir = "";
       let outputPath = "";
       // 상태가 클로저에 묶이지 않도록 여기서 추가
-      let logs = [...state.logs, log("시작", `${state.fileName} 이미지 변환을 시작합니다...`)];
+      let logs = baseLogs ? [...baseLogs] : [...state.logs];
+      let wrapped = 0;
+      let linked = 0;
+      let result = { converted: 0, skipped: 0 };
 
       let buffer = ""; // NDJSON 한 줄이 청크 경계에서 잘려도 이어붙이도록 버퍼링
       while (true) {
@@ -410,132 +355,95 @@ export default function HwpImageConverter() {
           try {
             const data = JSON.parse(line);
 
+            const add = (...entries: LogEntry[]) => {
+              logs = [...logs, ...entries];
+              setState((prev) => ({ ...prev, convertedCount: converted, skippedCount, logs }));
+            };
             if (data.event === "progress") {
-              const pageInfo = {
-                withPage: true,
-                page: data.page as number | undefined,
-                physicalPage: data.physicalPage as number | undefined,
-                pages: data.pages as number[] | undefined,
-                pageNote: data.pageNote as string | undefined,
-                pageApprox: data.pageApprox === true,
-              };
+              // 성공 줄은 '자세히'에만 — 수백 줄이 되면 실패가 묻힌다. 실패는 늘 보인다.
               if (data.success) {
                 converted++;
-                // nameExt: 이름의 확장자가 실제 내용(from)과 달랐던 그림. kept면 내용이 이미
-                // JPEG라 다시 인코딩하지 않고 이름만 맞췄다.
+                // nameExt: 이름의 확장자가 실제 내용(from)과 달랐던 그림. kept면 이름만 맞춤.
                 const text = data.nameExt
                   ? data.kept
-                    ? `${data.name}: 확장자 정정 ${data.nameExt} → ${data.to} (내용은 원래 JPG · 재압축 없음)`
+                    ? `${data.name}: 확장자만 ${data.nameExt} → ${data.to} (재압축 없음)`
                     : `${data.name}: ${data.nameExt}(실제 ${data.from}) → ${data.to}`
                   : `${data.name}: ${data.from} → ${data.to}`;
-                logs = [...logs, log("성공", text, "success", pageInfo)];
+                add(log("변환", text, "success", { ...pageInfo(data), detail: true }));
               } else {
                 skippedCount++;
-                logs = [
-                  ...logs,
-                  log("실패", `${data.name}: ${data.message || "알 수 없는 오류"}`, "fail", pageInfo),
-                ];
+                add(log("실패", `${data.name}: ${data.message || "알 수 없는 오류"}`, "fail", pageInfo(data)));
               }
-              setState((prev) => ({
-                ...prev,
-                convertedCount: converted,
-                skippedCount: skippedCount,
-                logs,
-              }));
             } else if (data.event === "done") {
-              logs = [
-                ...logs,
-                log("완료", `변환 ${data.totalConverted}건 / 건너뜀 ${data.totalSkipped}건`),
-              ];
-              setState((prev) => ({ ...prev, logs }));
+              result = { converted: data.totalConverted, skipped: data.totalSkipped };
             } else if (data.event === "size") {
-              logs = [
-                ...logs,
-                log("사이즈", `${data.name ? `${data.name}: ` : ""}${data.message}`, "size", {
-                  withPage: true,
-                  page: data.page as number | undefined,
-                  physicalPage: data.physicalPage as number | undefined,
-                  pages: data.pages as number[] | undefined,
-                  pageNote: data.pageNote as string | undefined,
-                  pageApprox: data.pageApprox === true,
-                }),
-              ];
-              setState((prev) => ({ ...prev, logs }));
+              add(log("사이즈", `${data.name ? `${data.name}: ` : ""}${data.message}`, "size", { ...pageInfo(data), detail: true }));
             } else if (data.event === "rotate") {
-              // 회전 그림: 바로 세웠으면 보라색, 그대로 둔 그림은 PDF 변환 전 직접 확인하도록 실패색.
-              logs = [
-                ...logs,
-                log(
-                  data.success ? "회전" : "회전 유지",
-                  `${data.name}: ${data.message}`,
-                  data.success ? "rotate" : "fail",
-                  {
-                    withPage: true,
-                    page: data.page as number | undefined,
-                    physicalPage: data.physicalPage as number | undefined,
-                    pages: data.pages as number[] | undefined,
-                    pageNote: data.pageNote as string | undefined,
-                    pageApprox: data.pageApprox === true,
-                  }
-                ),
-              ];
-              setState((prev) => ({ ...prev, logs }));
+              // 바로 세운 그림은 '자세히'에, 그대로 둔 그림은 PDF 변환 전 직접 확인하도록 오류로.
+              add(
+                data.success
+                  ? log("회전", `${data.name}: ${data.message}`, "rotate", { ...pageInfo(data), detail: true })
+                  : log("회전 유지", `${data.name}: ${data.message}`, "fail", pageInfo(data))
+              );
             } else if (data.event === "wrap") {
-              // 투명 배경 그림을 '글 앞으로' → '글 뒤로' 옮김(JPG의 흰 바탕이 글자를 가리지 않게).
-              logs = [
-                ...logs,
-                log("배치", `${data.name}: ${data.message}`, "layout", {
-                  withPage: true,
-                  page: data.page as number | undefined,
-                  physicalPage: data.physicalPage as number | undefined,
-                  pages: data.pages as number[] | undefined,
-                  pageNote: data.pageNote as string | undefined,
-                  pageApprox: data.pageApprox === true,
-                }),
-              ];
-              setState((prev) => ({ ...prev, logs }));
+              // 투명 배경 그림을 '글 앞으로' → '글 뒤로'(JPG의 흰 바탕이 글자를 가리지 않게).
+              wrapped++;
+              add(log("배치", `${data.name}: ${data.message}`, "layout", { ...pageInfo(data), detail: true }));
             } else if (data.event === "rotateDone") {
-              logs = [
-                ...logs,
-                log(
-                  "회전 완료",
-                  `바로 세움 ${data.fixed}건${data.kept ? ` / 그대로 둠 ${data.kept}건 (한글에서 직접 확인 필요)` : ""}`
-                ),
-              ];
-              setState((prev) => ({ ...prev, logs }));
+              if (data.fixed) add(log("회전", `회전된 그림 ${data.fixed}개 바로 세움`, "rotate"));
             } else if (data.event === "approx") {
-              logs = [
-                ...logs,
-                log(
-                  "안내",
-                  `여러 쪽에 걸친 표가 있어 ${data.fromPage}번째 쪽 이후의 쪽 번호는 근사치입니다 (~ 표시). 표시된 쪽부터 뒤로 찾아보세요.`
-                ),
-              ];
-              setState((prev) => ({ ...prev, logs }));
+              add(log("안내", `${data.fromPage}쪽부터 쪽 번호는 근사치 (~ 표시, 표가 여러 쪽에 걸침)`));
             } else if (data.event === "unused") {
               const names = (data.names as string[] | undefined) ?? [];
-              const shown = names.slice(0, 5).join(", ");
               const more = data.count > names.length ? ` 외 ${data.count - names.length}개` : "";
-              logs = [
-                ...logs,
-                log(
-                  "제외",
-                  `문서가 사용하지 않는 그림 ${data.count}개는 변환하지 않았습니다 (${shown}${more})`
-                ),
-              ];
-              setState((prev) => ({ ...prev, logs }));
+              add(
+                log("제외", `문서에서 쓰지 않는 그림 ${data.count}개는 건너뜀`),
+                log("제외", `${names.join(", ")}${more}`, "info", { detail: true })
+              );
+            } else if (data.event === "link") {
+              // 링크를 건 그림 하나: 원래 이름 → 폴더 안 파일 이름(쪽 순서, 실제 쪽 기준).
+              // 이 줄의 칩은 파일 이름과 같은 실제 쪽이다(인쇄 번호가 다르면 printedPage).
+              const where = typeof data.page === "number"
+                ? { chipTitle: `문서의 ${data.page}번째 쪽${data.printedPage ? ` · 인쇄 번호 ${data.printedPage}` : ""}` }
+                : {};
+              add(log("링크", `${data.from} → ${data.name}`, "success", { ...pageInfo(data), ...where, detail: true }));
+            } else if (data.event === "linkDone") {
+              linked = data.linked || 0;
+              const kept = (data.kept as string[] | undefined) ?? [];
+              if (data.error) {
+                add(log("링크", data.error, "fail"));
+              } else if (!linked) {
+                add(log("링크", "링크를 걸 그림 없음"));
+              } else {
+                add(log("링크", `그림 ${linked}개 → '${data.folder}' 폴더로 꺼내 링크 (문서와 함께 두세요)`, "success"));
+              }
+              if (kept.length) {
+                add(
+                  log("링크", `링크를 걸 수 없는 형식 ${kept.length}개는 문서에 포함된 채로 둠`, "warn"),
+                  log("링크", kept.join(", "), "info", { detail: true })
+                );
+              }
             } else if (data.event === "sizeDone") {
-              logs = [
-                ...logs,
-                log("사이즈 완료", `조정 ${data.adjusted}건 / 건너뜀 ${data.skipped}건`),
-              ];
-              setState((prev) => ({ ...prev, logs }));
+              add(log("사이즈", `용량 줄임 ${data.adjusted}개 · 그대로 ${data.skipped}개`, "size"));
             } else if (data.event === "complete") {
               outputDir = data.outputDir || "";
               outputPath = data.outputPath || "";
-              logs = [...logs, log("저장", outputPath)];
+              const fileName = outputPath.split(/[\\/]/).pop() || outputPath;
+              const extra: LogEntry[] = wrapped ? [log("배치", `투명 배경 그림 ${wrapped}개 → 글 뒤로`, "layout")] : [];
+              add(
+                ...extra,
+                // done의 totalSkipped에는 선택 정리가 일부러 두는 그림도 들어 있어, 실패는
+                // progress의 실패 줄로 센 skippedCount를 쓴다.
+                log(
+                  "완료",
+                  `${fileName} · 변환 ${result.converted}${skippedCount ? ` · 실패 ${skippedCount}` : ""}${
+                    linked ? ` · 링크 ${linked}` : ""
+                  }`,
+                  "success"
+                )
+              );
             } else if (data.event === "error") {
-              logs = [...logs, log("오류", data.error, "fail")];
+              add(log("오류", data.error, "fail"));
             }
           } catch {
             // 잘못된 JSON 라인은 무시
@@ -551,6 +459,7 @@ export default function HwpImageConverter() {
         skippedCount: skippedCount,
         outputDir,
         outputPath,
+        linkedCount: linked,
         logs,
       }));
     } catch (err: any) {
@@ -579,7 +488,10 @@ export default function HwpImageConverter() {
 
   /* ── 초기화 ── */
 
-  const resetOptions = () => setOptionId(DEFAULT_OPTION);
+  const resetOptions = () => {
+    setOptionId(DEFAULT_OPTION);
+    setLinkOut(false);
+  };
 
   const resetFiles = () => {
     setState(INITIAL_STATE);
@@ -594,10 +506,11 @@ export default function HwpImageConverter() {
             status: "scanned",
             convertedCount: 0,
             skippedCount: 0,
+            linkedCount: 0,
             outputDir: "",
             outputPath: "",
             errorMessage: undefined,
-            logs: prev.logs.slice(0, 2), // 스캔 로그만 유지
+            logs: prev.logs.filter((l) => l.tag === "스캔" || l.tag === "확장자"), // 스캔 로그만 유지
           }
         : INITIAL_STATE
     );
@@ -616,9 +529,10 @@ export default function HwpImageConverter() {
     <div className="grid grid-cols-[3fr_7fr] gap-4 flex-1 min-h-0 relative z-10">
       {/* ===== 옵션 ===== */}
       <section className="bg-black/20 border border-white/5 rounded-2xl p-4 flex flex-col min-h-0">
-        <h3 className="text-white/40 text-[10px] font-bold uppercase tracking-widest mb-3 flex items-center gap-2 shrink-0">
-          <Sliders className="w-3.5 h-3.5 text-teal-400" /> 옵션
-        </h3>
+        <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-3 flex items-center gap-2 shrink-0">
+          <Sliders className="w-[18px] h-[18px] text-teal-400" /> 옵션
+          <ResetButton onClick={resetOptions} disabled={busy} title="옵션 초기화" />
+          </h3>
 
         <div className="flex-1 overflow-auto terminal-scroll pr-1 -mr-1">
           <div className="grid grid-cols-1 gap-2">
@@ -633,28 +547,53 @@ export default function HwpImageConverter() {
                     : "bg-white/5 border-transparent hover:bg-white/10 text-slate-300 font-medium"
                 }`}
               >
-                <span className="block text-sm">{opt.label}</span>
-                <span className="text-[10px] opacity-70">{opt.desc}</span>
+                <span className="block text-base">{opt.label}</span>
+                <span className="text-[13px] opacity-70">{opt.desc}</span>
               </button>
             ))}
           </div>
+
+          <h3 className="mt-4 mb-2 text-slate-300 text-[15px] font-bold tracking-wide flex items-center gap-2">
+            <Link2 className="w-[18px] h-[18px] text-teal-400" /> 추가 기능
+          </h3>
+          <button
+            role="checkbox"
+            aria-checked={linkOut}
+            onClick={() => setLinkOut((v) => !v)}
+            disabled={busy}
+            title={
+              "정리한 문서의 그림을 문서 옆 '링크 이미지' 폴더에 쪽 순서 이름(7p-01)으로 저장하고\n" +
+              "문서에는 링크만 남김 — 결과는 '(변환+링크) 파일명'으로 따로 저장 · 문서와 폴더를 같은 곳에 함께 두세요"
+            }
+            className={`w-full px-3 py-2.5 rounded-xl border transition-all flex items-center gap-2.5 text-left no-drag disabled:opacity-50 ${
+              linkOut
+                ? "bg-teal-500/20 border-teal-400/30 text-teal-400 font-semibold shadow-md shadow-teal-500/15"
+                : "bg-white/5 border-transparent hover:bg-white/10 text-slate-300 font-medium"
+            }`}
+          >
+            <span
+              className={`w-5 h-5 shrink-0 rounded-md border-2 flex items-center justify-center ${
+                linkOut ? "bg-teal-400 border-teal-400" : "border-white/25"
+              }`}
+            >
+              {linkOut && <Check className="w-4 h-4 text-slate-900" strokeWidth={3} />}
+            </span>
+            <span className="min-w-0">
+              <span className="block text-base">링크 걸기</span>
+              <span className="text-[13px] opacity-70">그림을 '링크 이미지' 폴더로 꺼내 링크</span>
+            </span>
+          </button>
         </div>
 
-        <button
-          onClick={resetOptions}
-          disabled={busy}
-          className="mt-3 shrink-0 w-full py-2 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed text-slate-400 hover:text-slate-200 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors no-drag"
-        >
-          <RotateCcw className="w-3 h-3" /> 옵션 초기화
-        </button>
       </section>
 
       {/* ===== Right: 파일(2) / 결과(3) ===== */}
-      <div className="grid grid-rows-[2fr_3fr] gap-4 min-h-0">
+      <div className="grid grid-rows-[minmax(0,2fr)_minmax(0,5fr)] gap-4 min-h-0">
         {/* ----- 파일 ----- */}
         <section className="bg-white/[0.03] border border-white/5 rounded-2xl p-4 flex flex-col min-h-0">
-          <h3 className="text-white/40 text-[10px] font-bold uppercase tracking-widest mb-2 flex items-center gap-2 shrink-0">
-            <UploadCloud className="w-3.5 h-3.5 text-teal-400" /> HWP / HWPX 파일
+          <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
+            <UploadCloud className="w-[18px] h-[18px] text-teal-400" /> HWP / HWPX 파일
+            <ResetButton onClick={resetFiles} disabled={busy} title="파일 초기화" />
           </h3>
 
           <div className="flex-1 flex flex-col min-h-0">
@@ -680,24 +619,24 @@ export default function HwpImageConverter() {
                   className="hidden"
                 />
                 <UploadCloud className="w-7 h-7 text-teal-400 mb-1.5" />
-                <p className="text-white text-xs font-medium">HWP/HWPX 파일 드래그</p>
-                <p className="text-slate-500 text-[10px] mt-0.5">한글 2010(.hwp) · 한글 2022(.hwpx)</p>
+                <p className="text-white text-sm font-medium">HWP/HWPX 파일 드래그</p>
+                <p className="text-slate-500 text-[13px] mt-0.5">한글 2010(.hwp) · 한글 2022(.hwpx)</p>
               </div>
             ) : (
               <div className="flex-1 flex flex-col gap-2 min-h-0 justify-center">
                 <div className="bg-teal-500/5 border border-teal-500/40 rounded-xl p-2.5 text-center">
-                  <div className="flex items-center justify-center gap-1.5 text-teal-400 font-bold text-sm">
+                  <div className="flex items-center justify-center gap-1.5 text-teal-400 font-bold text-base">
                     <CheckCircle className="w-4 h-4" />
                     {state.fileName}
                   </div>
                   {state.status !== "ready" && (
                     <>
-                      <div className="text-slate-400 text-[10px] mt-1">
+                      <div className="text-slate-400 text-[13px] mt-1">
                         {state.fileType.toUpperCase()} · 전체 {state.totalCount}개 이미지 · 변환 대상{" "}
                         <span className="text-teal-400 font-semibold">{state.targetCount}개</span>
                       </div>
                       {state.images.length > 0 && (
-                        <div className="text-slate-500 text-[10px] mt-1 flex flex-wrap justify-center gap-x-2 gap-y-0.5">
+                        <div className="text-slate-500 text-[13px] mt-1 flex flex-wrap justify-center gap-x-2 gap-y-0.5">
                           {(() => {
                             const counts: Record<string, number> = {};
                             state.images.forEach((img) => {
@@ -713,12 +652,12 @@ export default function HwpImageConverter() {
                     </>
                   )}
                   {state.status === "ready" && (
-                    <div className="text-slate-400 text-[10px] mt-1">
+                    <div className="text-slate-400 text-[13px] mt-1">
                       {state.fileType.toUpperCase()} 문서 대기 중
                     </div>
                   )}
                 </div>
-                {state.status === "ready" && (
+                {(state.status === "ready" || state.status === "scanned") && (
                   <button
                     onClick={startAction}
                     className="w-full bg-amber-500 hover:bg-amber-400 text-slate-900 font-bold py-2.5 rounded-xl shadow-lg shadow-amber-900/30 transition-all active:scale-95 no-drag"
@@ -726,36 +665,30 @@ export default function HwpImageConverter() {
                     변환 시작
                   </button>
                 )}
-                {state.status === "scanned" && state.targetCount === 0 && (
-                  <p className="text-slate-500 text-xs text-center">변환 대상 이미지가 없습니다</p>
+                {state.status === "scanned" && state.targetCount === 0 && !linkOut && (
+                  <p className="text-slate-500 text-sm text-center">변환 대상 이미지가 없습니다</p>
                 )}
                 {state.status === "converting" && (
-                  <p className="text-amber-400 text-xs text-center animate-pulse">
-                    {state.targetCount > 0 ? "변환 진행 중…" : "분석 진행 중…"}
+                  <p className="text-amber-400 text-sm text-center animate-pulse">
+                    {state.targetCount > 0 ? "변환 진행 중…" : linkOut && state.images.length ? "링크 거는 중…" : "분석 진행 중…"}
                   </p>
                 )}
                 {state.status === "success" && (
-                  <p className="text-teal-400 text-xs text-center flex items-center justify-center gap-1">
-                    <CheckCircle className="w-3.5 h-3.5" /> 완료
+                  <p className="text-teal-400 text-sm text-center flex items-center justify-center gap-1">
+                    <CheckCircle className="w-[18px] h-[18px]" /> 완료
                   </p>
                 )}
               </div>
             )}
           </div>
 
-          <button
-            onClick={resetFiles}
-            disabled={busy}
-            className="mt-2 shrink-0 w-full py-2 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed text-slate-400 hover:text-slate-200 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors no-drag"
-          >
-            <RotateCcw className="w-3 h-3" /> 파일 초기화
-          </button>
         </section>
 
         {/* ----- 진행 및 결과 ----- */}
         <section className="bg-white/[0.03] border border-white/5 rounded-2xl p-4 flex flex-col min-h-0">
-          <h3 className="text-white/40 text-[10px] font-bold uppercase tracking-widest mb-2 flex items-center gap-2 shrink-0">
-            <Terminal className="w-3.5 h-3.5 text-teal-400" /> 진행 및 결과
+          <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
+            <Terminal className="w-[18px] h-[18px] text-teal-400" /> 진행 및 결과
+            <ResetButton onClick={resetResult} disabled={busy} title="결과 초기화" />
           </h3>
 
           {/* status block */}
@@ -777,11 +710,13 @@ export default function HwpImageConverter() {
                       strokeLinecap="round"
                     />
                   </svg>
-                  <div className="absolute inset-0 flex items-center justify-center font-bold text-base">{donePct}%</div>
+                  <div className="absolute inset-0 flex items-center justify-center font-bold text-lg">{donePct}%</div>
                 </div>
                 <div className="text-left">
-                  <p className="text-amber-400 text-sm font-semibold animate-pulse">변환 중…</p>
-                  <p className="text-slate-400 text-xs mt-1">
+                  <p className="text-amber-400 text-base font-semibold animate-pulse">
+                    {state.targetCount === 0 && linkOut && state.images.length ? "링크 거는 중…" : "변환 중…"}
+                  </p>
+                  <p className="text-slate-400 text-sm mt-1">
                     대상 {state.targetCount} · 완료 {done}
                   </p>
                 </div>
@@ -790,7 +725,7 @@ export default function HwpImageConverter() {
             {state.status === "success" && (
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <span
-                  className={`flex items-center gap-1 font-bold text-sm ${
+                  className={`flex items-center gap-1 font-bold text-base ${
                     state.skippedCount === 0 ? "text-teal-400" : "text-red-400"
                   }`}
                 >
@@ -801,12 +736,17 @@ export default function HwpImageConverter() {
                   )}{" "}
                   변환 종료
                 </span>
-                <span className="bg-teal-500/10 text-teal-300 px-2.5 py-1 rounded-lg text-xs font-semibold">
+                <span className="bg-teal-500/10 text-teal-300 px-2.5 py-1 rounded-lg text-sm font-semibold">
                   성공 {state.convertedCount}
                 </span>
                 {state.skippedCount > 0 && (
-                  <span className="bg-red-500/15 text-red-300 ring-1 ring-red-400/30 px-2.5 py-1 rounded-lg text-xs font-semibold">
+                  <span className="bg-red-500/15 text-red-300 ring-1 ring-red-400/30 px-2.5 py-1 rounded-lg text-sm font-semibold">
                     실패 {state.skippedCount}
+                  </span>
+                )}
+                {state.linkedCount > 0 && (
+                  <span className="bg-teal-500/10 text-teal-300 px-2.5 py-1 rounded-lg text-sm font-semibold">
+                    링크 {state.linkedCount}
                   </span>
                 )}
               </div>
@@ -814,11 +754,11 @@ export default function HwpImageConverter() {
             {state.status === "error" && (
               <div className="flex flex-col items-center gap-1 text-center">
                 <AlertCircle className="w-7 h-7 text-red-400" />
-                <p className="text-slate-400 text-xs px-2">{state.errorMessage}</p>
+                <p className="text-slate-400 text-sm px-2">{state.errorMessage}</p>
               </div>
             )}
             {(state.status === "idle" || state.status === "scanned") && (
-              <p className="text-slate-600 text-xs text-center px-2">
+              <p className="text-slate-600 text-sm text-center px-2">
                 {state.status === "scanned"
                   ? "'변환 시작'을 누르면 진행 상황이 표시됩니다"
                   : "HWP/HWPX 파일을 추가하면 시작할 수 있습니다"}
@@ -827,45 +767,18 @@ export default function HwpImageConverter() {
           </div>
 
           {/* log window */}
-          <div className="flex-1 min-h-0 bg-black/30 border border-white/5 rounded-xl p-3 overflow-auto terminal-scroll font-mono text-[11px] leading-5 space-y-1">
-            {state.logs.length ? (
-              state.logs.map((l, i) => (
-                <div key={i} className={`flex items-baseline gap-1.5 ${LOG_STYLES[l.tone].row}`}>
-                  <span className={`shrink-0 ${LOG_STYLES[l.tone].tag}`}>[{l.tag}]</span>
-                  {l.withPage && (
-                    <PageChip
-                      page={l.page}
-                      pages={l.pages}
-                      pageNote={l.pageNote}
-                      pageApprox={l.pageApprox}
-                      tone={l.tone}
-                    />
-                  )}
-                  <span className="whitespace-pre-wrap break-all">{l.text}</span>
-                </div>
-              ))
-            ) : (
-              <span className="text-slate-600">로그가 여기에 표시됩니다…</span>
-            )}
-          </div>
+          <LogView entries={state.logs} accent="teal" />
 
           {/* actions */}
           <div className="flex gap-2 mt-3 shrink-0">
             {state.status === "success" && state.outputDir && (
               <button
                 onClick={() => openFolderPath(state.outputDir)}
-                className="flex-1 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors no-drag"
+                className="flex-1 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors no-drag"
               >
-                <FolderOpen className="w-3.5 h-3.5" /> 폴더 열기
+                <FolderOpen className="w-[18px] h-[18px]" /> 폴더 열기
               </button>
             )}
-            <button
-              onClick={resetResult}
-              disabled={busy}
-              className="flex-1 py-2 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed text-slate-400 hover:text-slate-200 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors no-drag"
-            >
-              <RotateCcw className="w-3 h-3" /> 결과 초기화
-            </button>
           </div>
         </section>
       </div>
