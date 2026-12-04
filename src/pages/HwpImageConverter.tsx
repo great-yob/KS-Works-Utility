@@ -7,7 +7,7 @@ import {
   CheckCircle,
   RotateCcw,
   FolderOpen,
-  Link2,
+  Puzzle,
   Check,
 } from "lucide-react";
 import ResetButton from "../components/ResetButton";
@@ -48,6 +48,8 @@ type HwpState = {
   outputDir: string;
   outputPath: string;
   linkedCount: number; // 링크를 건 그림 수(추가 기능 '링크 걸기')
+  cellFillCount: number; // 스캔: 그림 개체로 꺼낼 수 있는 셀 배경 그림 수
+  cellFilledCount: number; // 변환: 셀 배경에서 꺼낸 그림 수(추가 기능 '셀 배경그림 꺼내기')
   errorMessage?: string;
   logs: LogEntry[];
 };
@@ -65,6 +67,8 @@ const INITIAL_STATE: HwpState = {
   outputDir: "",
   outputPath: "",
   linkedCount: 0,
+  cellFillCount: 0,
+  cellFilledCount: 0,
   logs: [],
 };
 
@@ -127,8 +131,8 @@ function pageInfo(data: any): Partial<LogEntry> {
   };
 }
 
-/** 스캔 요약 한 줄 — 그림 수·형식별 개수·변환 대상. 옵션을 바꾸면 이 줄만 다시 만든다. */
-function scanLine(images: ImageInfo[], targets: number): LogEntry {
+/** 스캔 요약 한 줄 — 그림 수·형식별 개수·변환 대상(·셀 배경 그림 수). 옵션을 바꾸면 이 줄만 다시 만든다. */
+function scanLine(images: ImageInfo[], targets: number, cellFills = 0): LogEntry {
   if (!images.length) return log("스캔", "문서에 삽입된 그림 없음");
   const counts: Record<string, number> = {};
   images.forEach((img) => {
@@ -138,7 +142,46 @@ function scanLine(images: ImageInfo[], targets: number): LogEntry {
   const summary = Object.entries(counts)
     .map(([fmt, cnt]) => `${fmt} ${cnt}`)
     .join(" · ");
-  return log("스캔", `그림 ${images.length}개 (${summary}) → 변환 대상 ${targets}개`);
+  const cells = cellFills > 0 ? ` · 셀 배경 그림 ${cellFills}개` : "";
+  return log("스캔", `그림 ${images.length}개 (${summary}) → 변환 대상 ${targets}개${cells}`);
+}
+
+/** 추가 기능 체크 상자 한 개(링크 걸기 · 셀 배경그림 꺼내기). */
+function ExtraToggle(props: {
+  checked: boolean;
+  onToggle: () => void;
+  disabled: boolean;
+  label: string;
+  desc: string;
+  title: string;
+}) {
+  const { checked, onToggle, disabled, label, desc, title } = props;
+  return (
+    <button
+      role="checkbox"
+      aria-checked={checked}
+      onClick={onToggle}
+      disabled={disabled}
+      title={title}
+      className={`w-full px-3 py-2.5 rounded-xl border transition-all flex items-center gap-2.5 text-left no-drag disabled:opacity-50 ${
+        checked
+          ? "bg-teal-500/20 border-teal-400/30 text-teal-400 font-semibold shadow-md shadow-teal-500/15"
+          : "bg-white/5 border-transparent hover:bg-white/10 text-slate-300 font-medium"
+      }`}
+    >
+      <span
+        className={`w-5 h-5 shrink-0 rounded-md border-2 flex items-center justify-center ${
+          checked ? "bg-teal-400 border-teal-400" : "border-white/25"
+        }`}
+      >
+        {checked && <Check className="w-4 h-4 text-slate-900" strokeWidth={3} />}
+      </span>
+      <span className="min-w-0">
+        <span className="block text-base">{label}</span>
+        <span className="text-[13px] opacity-70">{desc}</span>
+      </span>
+    </button>
+  );
 }
 
 function formatBytes(bytes: number): string {
@@ -155,6 +198,9 @@ export default function HwpImageConverter() {
   // 추가 기능 '링크 걸기': 정리한 결과 문서의 그림을 '링크 이미지' 폴더로 꺼내 연결 그림으로 바꿈.
   // 켜면 결과 파일 이름도 '(변환+링크) 원본이름'으로 따로 저장된다(서버가 정함).
   const [linkOut, setLinkOut] = useState(false);
+  // 추가 기능 '셀 배경그림 꺼내기': 정리하기 전에 표 셀의 배경 그림(셀 테두리/배경 → 그림)을
+  // 같은 자리의 일반 그림 개체(글자처럼 취급)로 바꾼다. HWP·HWPX, 벡터·연결 그림 포함.
+  const [cellFillOut, setCellFillOut] = useState(false);
   const [dragActive, setDragActive] = useState(false);
 
   // 선택된 정리 옵션에서 백엔드로 보낼 변환 범위(mode)와 사이즈 조정 여부를 파생합니다.
@@ -236,7 +282,7 @@ export default function HwpImageConverter() {
       setState((prev) => ({
         ...prev,
         targetCount: newTarget,
-        logs: prev.logs.map((l) => (l.tag === "스캔" ? scanLine(prev.images, newTarget) : l)),
+        logs: prev.logs.map((l) => (l.tag === "스캔" ? scanLine(prev.images, newTarget, prev.cellFillCount) : l)),
       }));
     }
   };
@@ -261,12 +307,13 @@ export default function HwpImageConverter() {
 
       if (data.success && data.images) {
         const targetCount = countTargets(data.images, mode);
+        const cellFills: number = data.cellFills || 0;
         const mismatched = (data.images as ImageInfo[]).filter((img) => img.nameExt && img.used !== false);
 
         // 스캔 결과 저장 후 바로 변환 시작
         const scanLogs: LogEntry[] = [
           ...state.logs.filter((l) => l.tag !== "스캔" && l.tag !== "확장자"), // 다시 시작해도 한 번만
-          scanLine(data.images, targetCount),
+          scanLine(data.images, targetCount, cellFills),
           ...(mismatched.length > 0
             ? [log("확장자", `이름과 실제 형식이 다른 그림 ${mismatched.length}개 → .jpg로 맞춤`)]
             : []),
@@ -277,19 +324,23 @@ export default function HwpImageConverter() {
           images: data.images,
           targetCount,
           totalCount: data.images.length,
+          cellFillCount: cellFills,
           logs: scanLogs,
         }));
 
-        if (targetCount > 0 || linkOut) {
-          // 변환할 그림이 없어도 링크 걸기가 켜져 있으면 진행한다.
+        if (targetCount > 0 || linkOut || (cellFillOut && cellFills > 0)) {
+          // 변환할 그림이 없어도 링크 걸기나 셀 배경그림 꺼내기가 할 일이 있으면 진행한다.
           // 상태 업데이트를 기다렸다가 변환 트리거 (timeout으로 약간의 딜레이)
           // 이 클로저의 state.logs는 스캔 전 것이라, 스캔 줄을 직접 넘긴다.
-          setTimeout(() => triggerConversion(targetCount, scanLogs), 100);
+          setTimeout(() => triggerConversion(targetCount, scanLogs, cellFills), 100);
         } else {
           setState((prev) => ({
             ...prev,
             status: "success",
-            logs: [...prev.logs, log("안내", "변환할 그림 없음")],
+            logs: [
+              ...prev.logs,
+              log("안내", cellFillOut ? "변환할 그림·꺼낼 셀 배경 그림 없음" : "변환할 그림 없음"),
+            ],
           }));
         }
       } else {
@@ -310,9 +361,10 @@ export default function HwpImageConverter() {
 
   /* ── 변환 시작 ── */
 
-  const triggerConversion = async (tCount?: number, baseLogs?: LogEntry[]) => {
+  const triggerConversion = async (tCount?: number, baseLogs?: LogEntry[], cellFills?: number) => {
     const targets = tCount !== undefined ? tCount : state.targetCount;
-    if (!state.filePath || (targets === 0 && !linkOut)) return;
+    const cells = cellFills !== undefined ? cellFills : state.cellFillCount;
+    if (!state.filePath || (targets === 0 && !linkOut && !(cellFillOut && cells > 0))) return;
 
     setState((prev) => ({
       ...prev,
@@ -320,13 +372,14 @@ export default function HwpImageConverter() {
       convertedCount: 0,
       skippedCount: 0,
       linkedCount: 0,
+      cellFilledCount: 0,
     }));
 
     try {
       const response = await fetch("/api/hwp-image/convert", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: state.filePath, mode, sizeAdjust, link: linkOut }),
+        body: JSON.stringify({ path: state.filePath, mode, sizeAdjust, link: linkOut, cellFill: cellFillOut }),
       });
 
       const reader = response.body?.getReader();
@@ -341,6 +394,7 @@ export default function HwpImageConverter() {
       let logs = baseLogs ? [...baseLogs] : [...state.logs];
       let wrapped = 0;
       let linked = 0;
+      let cellFilled = 0;
       let result = { converted: 0, skipped: 0 };
 
       let buffer = ""; // NDJSON 한 줄이 청크 경계에서 잘려도 이어붙이도록 버퍼링
@@ -423,6 +477,23 @@ export default function HwpImageConverter() {
                   log("링크", kept.join(", "), "info", { detail: true })
                 );
               }
+            } else if (data.event === "cellFill") {
+              // 셀 배경 → 그림 개체로 꺼낸 셀은 '자세히'에, 그대로 둔 셀은 사유와 함께 주의 줄로.
+              const who = data.name ? `${data.name}: ` : "";
+              add(
+                data.success
+                  ? log("셀 배경", `${who}${data.message}`, "success", { ...pageInfo(data), detail: true })
+                  : log("셀 배경", `${who}${data.message}`, "warn", pageInfo(data))
+              );
+            } else if (data.event === "cellFillDone") {
+              cellFilled = data.extracted || 0;
+              if (data.error) {
+                add(log("셀 배경", data.error, "fail"));
+              } else if (!cellFilled && !data.kept) {
+                add(log("셀 배경", "셀 배경 그림 없음"));
+              } else if (cellFilled) {
+                add(log("셀 배경", `셀 배경 그림 ${cellFilled}개 → 일반 그림 개체로 꺼냄`, "success"));
+              }
             } else if (data.event === "sizeDone") {
               add(log("사이즈", `용량 줄임 ${data.adjusted}개 · 그대로 ${data.skipped}개`, "size"));
             } else if (data.event === "complete") {
@@ -437,8 +508,8 @@ export default function HwpImageConverter() {
                 log(
                   "완료",
                   `${fileName} · 변환 ${result.converted}${skippedCount ? ` · 실패 ${skippedCount}` : ""}${
-                    linked ? ` · 링크 ${linked}` : ""
-                  }`,
+                    cellFilled ? ` · 셀 배경 ${cellFilled}` : ""
+                  }${linked ? ` · 링크 ${linked}` : ""}`,
                   "success"
                 )
               );
@@ -460,6 +531,7 @@ export default function HwpImageConverter() {
         outputDir,
         outputPath,
         linkedCount: linked,
+        cellFilledCount: cellFilled,
         logs,
       }));
     } catch (err: any) {
@@ -491,6 +563,7 @@ export default function HwpImageConverter() {
   const resetOptions = () => {
     setOptionId(DEFAULT_OPTION);
     setLinkOut(false);
+    setCellFillOut(false);
   };
 
   const resetFiles = () => {
@@ -507,6 +580,7 @@ export default function HwpImageConverter() {
             convertedCount: 0,
             skippedCount: 0,
             linkedCount: 0,
+            cellFilledCount: 0,
             outputDir: "",
             outputPath: "",
             errorMessage: undefined,
@@ -554,35 +628,32 @@ export default function HwpImageConverter() {
           </div>
 
           <h3 className="mt-4 mb-2 text-slate-300 text-[15px] font-bold tracking-wide flex items-center gap-2">
-            <Link2 className="w-[18px] h-[18px] text-teal-400" /> 추가 기능
+            <Puzzle className="w-[18px] h-[18px] text-teal-400" /> 추가 기능
           </h3>
-          <button
-            role="checkbox"
-            aria-checked={linkOut}
-            onClick={() => setLinkOut((v) => !v)}
-            disabled={busy}
-            title={
-              "정리한 문서의 그림을 문서 옆 '링크 이미지' 폴더에 쪽 순서 이름(7p-01)으로 저장하고\n" +
-              "문서에는 링크만 남김 — 결과는 '(변환+링크) 파일명'으로 따로 저장 · 문서와 폴더를 같은 곳에 함께 두세요"
-            }
-            className={`w-full px-3 py-2.5 rounded-xl border transition-all flex items-center gap-2.5 text-left no-drag disabled:opacity-50 ${
-              linkOut
-                ? "bg-teal-500/20 border-teal-400/30 text-teal-400 font-semibold shadow-md shadow-teal-500/15"
-                : "bg-white/5 border-transparent hover:bg-white/10 text-slate-300 font-medium"
-            }`}
-          >
-            <span
-              className={`w-5 h-5 shrink-0 rounded-md border-2 flex items-center justify-center ${
-                linkOut ? "bg-teal-400 border-teal-400" : "border-white/25"
-              }`}
-            >
-              {linkOut && <Check className="w-4 h-4 text-slate-900" strokeWidth={3} />}
-            </span>
-            <span className="min-w-0">
-              <span className="block text-base">링크 걸기</span>
-              <span className="text-[13px] opacity-70">그림을 '링크 이미지' 폴더로 꺼내 링크</span>
-            </span>
-          </button>
+          <div className="grid grid-cols-1 gap-2">
+            <ExtraToggle
+              checked={linkOut}
+              onToggle={() => setLinkOut((v) => !v)}
+              disabled={busy}
+              label="링크 걸기"
+              desc="그림을 '링크 이미지' 폴더로 꺼내 링크"
+              title={
+                "정리한 문서의 그림을 문서 옆 '링크 이미지' 폴더에 쪽 순서 이름(7p-01)으로 저장하고\n" +
+                "문서에는 링크만 남김 — 결과는 '(변환+링크) 파일명'으로 따로 저장 · 문서와 폴더를 같은 곳에 함께 두세요"
+              }
+            />
+            <ExtraToggle
+              checked={cellFillOut}
+              onToggle={() => setCellFillOut((v) => !v)}
+              disabled={busy}
+              label="셀 배경그림 꺼내기"
+              desc="셀 배경으로 삽입된 그림 → 일반 개체로"
+              title={
+                "표 셀의 배경(셀 테두리/배경 → 그림)으로 들어간 사진을 배경에서 빼고, 같은 자리에\n" +
+                "셀 크기에 맞춘 일반 그림(글자처럼 취급)으로 넣음 — 빈 셀만 (WMF/EMF·연결 그림·HWPX 포함)"
+              }
+            />
+          </div>
         </div>
 
       </section>
@@ -665,12 +736,19 @@ export default function HwpImageConverter() {
                     변환 시작
                   </button>
                 )}
-                {state.status === "scanned" && state.targetCount === 0 && !linkOut && (
+                {state.status === "scanned" && state.targetCount === 0 && !linkOut &&
+                  !(cellFillOut && state.cellFillCount > 0) && (
                   <p className="text-slate-500 text-sm text-center">변환 대상 이미지가 없습니다</p>
                 )}
                 {state.status === "converting" && (
                   <p className="text-amber-400 text-sm text-center animate-pulse">
-                    {state.targetCount > 0 ? "변환 진행 중…" : linkOut && state.images.length ? "링크 거는 중…" : "분석 진행 중…"}
+                    {state.targetCount > 0
+                      ? "변환 진행 중…"
+                      : cellFillOut && state.cellFillCount > 0
+                      ? "셀 배경 꺼내는 중…"
+                      : linkOut && state.images.length
+                      ? "링크 거는 중…"
+                      : "분석 진행 중…"}
                   </p>
                 )}
                 {state.status === "success" && (
@@ -714,7 +792,13 @@ export default function HwpImageConverter() {
                 </div>
                 <div className="text-left">
                   <p className="text-amber-400 text-base font-semibold animate-pulse">
-                    {state.targetCount === 0 && linkOut && state.images.length ? "링크 거는 중…" : "변환 중…"}
+                    {state.targetCount > 0
+                      ? "변환 중…"
+                      : cellFillOut && state.cellFillCount > 0
+                      ? "셀 배경 꺼내는 중…"
+                      : linkOut && state.images.length
+                      ? "링크 거는 중…"
+                      : "변환 중…"}
                   </p>
                   <p className="text-slate-400 text-sm mt-1">
                     대상 {state.targetCount} · 완료 {done}
@@ -742,6 +826,11 @@ export default function HwpImageConverter() {
                 {state.skippedCount > 0 && (
                   <span className="bg-red-500/15 text-red-300 ring-1 ring-red-400/30 px-2.5 py-1 rounded-lg text-sm font-semibold">
                     실패 {state.skippedCount}
+                  </span>
+                )}
+                {state.cellFilledCount > 0 && (
+                  <span className="bg-teal-500/10 text-teal-300 px-2.5 py-1 rounded-lg text-sm font-semibold">
+                    셀 배경 {state.cellFilledCount}
                   </span>
                 )}
                 {state.linkedCount > 0 && (

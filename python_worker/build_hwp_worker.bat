@@ -19,6 +19,7 @@ REM hwp_rotation(회전 그림 바로 세우기)도 같은 이유 — 빠지면 
 REM hwp_merge(한글 합본기)는 --merge 명령에서만 지연 import된다 — 빠지면 합치기만 실패한다.
 REM win32com.client.dynamic도 합본기가 지연 import한다(gencache 없이 한글을 띄움).
 REM hwp_link(연결 그림으로 꺼내기)는 가드된 import — 빠지면 --link만 조용히 건너뛴다.
+REM hwp_cellfill(셀 배경그림 꺼내기)도 가드된 import — 빠지면 --cell-fill이 오류 줄만 남긴다.
 pyinstaller --onefile --name hwp_worker --distpath dist ^
     --hidden-import pythoncom ^
     --hidden-import pywintypes ^
@@ -31,6 +32,7 @@ pyinstaller --onefile --name hwp_worker --distpath dist ^
     --hidden-import hwp_rotation ^
     --hidden-import hwp_merge ^
     --hidden-import hwp_link ^
+    --hidden-import hwp_cellfill ^
     --hidden-import win32com.client.dynamic ^
     --hidden-import win32api ^
     hwp_worker.py

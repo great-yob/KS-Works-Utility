@@ -67,6 +67,8 @@ export const hwpImageModule: ApiModule = {
           res.json({
             success: true,
             images: scanResult.images || [],
+            // 그림 개체로 꺼낼 수 있는 셀 배경 그림 수 — 추가 기능 '셀 배경그림 꺼내기'
+            cellFills: scanResult.cellFills || 0,
             fileType: ext.replace(".", ""),
           });
         } else {
@@ -94,8 +96,9 @@ export const hwpImageModule: ApiModule = {
 
     /**
      * POST /api/hwp-image/convert
-     * Body: { path: string, mode: "selective"|"all", sizeAdjust?: boolean, link?: boolean }
+     * Body: { path: string, mode: "selective"|"all", sizeAdjust?: boolean, link?: boolean, cellFill?: boolean }
      * link: 정리한 뒤 문서 안의 그림을 "링크 이미지" 폴더로 꺼내 연결 그림으로 바꿈(UI '링크 걸기').
+     * cellFill: 정리하기 전에 표 셀의 배경 그림을 일반 그림 개체로 바꿈(UI '셀 배경그림 꺼내기').
      * 응답: NDJSON 스트리밍
      */
     app.post("/api/hwp-image/convert", async (req, res) => {
@@ -104,6 +107,7 @@ export const hwpImageModule: ApiModule = {
         const mode: string = req.body.mode || "selective";
         const sizeAdjust: boolean = req.body.sizeAdjust === true;
         const link: boolean = req.body.link === true;
+        const cellFill: boolean = req.body.cellFill === true;
 
         if (!filePath || !fs.existsSync(filePath)) {
           return res.status(400).json({ error: "파일을 찾을 수 없습니다." });
@@ -123,6 +127,7 @@ export const hwpImageModule: ApiModule = {
         const workerArgs = ["--input", filePath, "--output", outputPath, "--mode", mode];
         if (sizeAdjust) workerArgs.push("--size-adjust");
         if (link) workerArgs.push("--link");
+        if (cellFill) workerArgs.push("--cell-fill");
         const { cmd, args } = getHwpWorkerCommand(workerArgs);
 
         res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");

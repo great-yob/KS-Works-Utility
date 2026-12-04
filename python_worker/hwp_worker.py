@@ -96,6 +96,11 @@ try:
 except Exception:                                   # pragma: no cover - 방어적 폴백
     hwp_link = None
 
+try:
+    import hwp_cellfill
+except Exception:                                   # pragma: no cover - 방어적 폴백
+    hwp_cellfill = None
+
 
 def plan_rotation_hwp(path: str):
     """바로 세울 회전 그림 계획(hwp_rotation.RotationPlan). 모듈이 없거나 실패하면 None."""
@@ -486,6 +491,69 @@ def render_metafile_to_jpg(data: bytes, fmt: str) -> bytes:
             os.remove(tmp_path)
         except OSError:
             pass
+
+
+def vector_clip_scale(vector: bytes, jpg: bytes):
+    """벡터(WMF/EMF)를 JPG로 바꿨을 때 HWPX 자르기 사각형에 곱할 (가로, 세로) 배율. 모르면 None.
+
+    imgDim이 없는 HWPX(한글 2010이 저장한 형식 5.0 등)에서 한글은 자르기 기준 프레임을 그림
+    데이터에서 다시 계산한다 — 벡터는 window/bounds 기준, JPG는 픽셀×75. 300dpi로 렌더한 JPG는
+    프레임이 훨씬 커서, 그대로 두면 자르기 사각형이 그림의 왼쪽 위 일부만 가리켜 그림이 잘려
+    보였다(실측 2026-12: 한글 2010 HWPX의 EMF·WMF·배치형 WMF 셋 다). OLE는 원본 크기 프레임을
+    레코드에 따로 저장해 이 문제가 없다."""
+    if hwp_cellfill is None:
+        return None
+    natural = hwp_cellfill.natural_frame(vector)
+    if not natural:
+        return None
+    try:
+        with Image.open(io.BytesIO(jpg)) as im:
+            w, h = im.size
+    except Exception:
+        return None
+    fw, fh = natural[0], natural[1]
+    if not (fw and fh and w and h):
+        return None
+    return (w * 75) / fw, (h * 75) / fh
+
+
+def hwpx_clip_order_of(zf) -> tuple:
+    """HWPX의 imgClip 표기 — L, T, R, B가 들어 있는 속성 이름 순서(형식 5.0은 이름과 어긋난다)."""
+    try:
+        version = zf.read("version.xml").decode("utf-8", "replace")
+    except KeyError:
+        version = ""
+    m = re.search(r'<\w+:HCFVersion\b[^>]*?\bmajor="(\d+)"[^>]*?\bminor="(\d+)"', version)
+    if m and (int(m.group(1)), int(m.group(2))) < (5, 1):
+        return ("left", "right", "top", "bottom")
+    return ("left", "top", "right", "bottom")
+
+
+def rescale_vector_clips_hwpx(text: str, scales: dict, order: tuple) -> str:
+    """구역 XML에서 scales의 그림(binaryItemIDRef)을 쓰는 <hp:pic> 중 imgDim이 없는 것의
+    imgClip을 배율대로 늘린다(자르기 비율은 그대로, 기준 프레임만 JPG 것으로)."""
+    def fix(m):
+        block = m.group(0)
+        if "<hp:imgDim" in block:
+            return block                          # 프레임이 imgDim으로 고정 → 비율 그대로 맞는다
+        ref = re.search(r'binaryItemIDRef="([^"]+)"', block)
+        clip = re.search(r"<hp:imgClip\b[^>]*/>", block)
+        if not ref or ref.group(1) not in scales or not clip:
+            return block
+        sx, sy = scales[ref.group(1)]
+        tag = clip.group(0)
+        values = {}
+        for key in order:
+            v = re.search(rf'\b{key}="(-?\d+)"', tag)
+            if v is None:
+                return block
+            values[key] = int(v.group(1))
+        left, top, right, bottom = (values[k] for k in order)
+        new = dict(zip(order, (round(left * sx), round(top * sy), round(right * sx), round(bottom * sy))))
+        for key, value in new.items():
+            tag = re.sub(rf'\b{key}="-?\d+"', f'{key}="{value}"', tag, count=1)
+        return block[:clip.start()] + tag + block[clip.end():]
+    return re.sub(r"<hp:pic\b.*?</hp:pic>", fix, text, flags=re.S)
 
 
 def image_bytes_to_jpg(data: bytes, fmt: str) -> tuple[bytes, bool]:
@@ -1577,8 +1645,10 @@ class HwpxProcessor:
         rotated = {}               # ref → 돌린 jpg (제자리)
         rot_copies = {}            # (ref, 각도) → 돌린 jpg (새 그림 사본)
         see_through = set()        # 투명한 부분이 흰색이 된 그림의 ZIP 경로(→ 글 뒤로)
+        clip_scales = {}           # JPG가 된 벡터의 binaryItemIDRef → 자르기 프레임 배율(가로, 세로)
 
         with zipfile.ZipFile(output_path, "r") as zf:
+            clip_order = hwpx_clip_order_of(zf)
             entries = sort_by_page(self._find_bindata_entries(zf),
                                    lambda e: lookup_hwpx(self.page_map, e))
             item_ids = self._manifest_ids(zf)
@@ -1636,6 +1706,10 @@ class HwpxProcessor:
                 name_map[original_name] = f"{stem}.jpg"
                 if fmt in ("wmf", "emf"):
                     self.vector_origins[new_entry] = (fmt, data)
+                    if entry.lower() in item_ids and not rotate_here:
+                        scale = vector_clip_scale(data, jpg_data)
+                        if scale:
+                            clip_scales[item_ids[entry.lower()]] = scale
                 if filled and entry.lower() in item_ids:
                     see_through.add(item_ids[entry.lower()])
 
@@ -1714,6 +1788,10 @@ class HwpxProcessor:
                                 text = data.decode("utf-8", errors="replace")
                             for old_name, new_name_str in name_map.items():
                                 text = text.replace(old_name, new_name_str)
+                            # JPG가 된 벡터: imgDim 없는 그림의 자르기를 새 프레임(픽셀×75)으로
+                            if clip_scales and re.search(r"(^|/)section\d+\.xml$",
+                                                         info.filename, re.I):
+                                text = rescale_vector_clips_hwpx(text, clip_scales, clip_order)
                             # 투명 배경이 흰색이 된 그림: '글 앞으로' → '글 뒤로'(OLE와 같은 규칙)
                             if see_through and re.search(r"(^|/)section\d+\.xml$",
                                                          info.filename, re.I):
@@ -1928,6 +2006,63 @@ def link_output(processor, output_path: str):
                  "unused": result["unused"]})
 
 
+def extract_cell_fills(processor, input_path: str):
+    """셀 배경그림 꺼내기(--cell-fill): 원본의 임시 사본에서 표 셀의 그림 채우기를 그림 개체로
+    바꿉니다. (정리에 쓸 경로, 결과 dict 또는 None, 지울 임시 파일 또는 None).
+
+    정리기 앞단에서 하므로 꺼낸 그림은 이후 보통 그림처럼 변환·사이즈 조정·링크를 거친다.
+    실패하면 원본으로 그대로 정리하고 결과에 error를 담는다(원본 파일은 읽기만 한다)."""
+    if hwp_cellfill is None:
+        return input_path, {"error": "셀 배경 모듈이 없어 건너뛰었습니다."}, None
+    fd, tmp = tempfile.mkstemp(suffix=".hwpx" if isinstance(processor, HwpxProcessor) else ".hwp")
+    os.close(fd)
+    try:
+        result = hwp_cellfill.extract(input_path, tmp)
+    except Exception as e:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return input_path, {"error": f"셀 배경 그림 꺼내기 실패 — 배경 그대로 정리합니다: {e}"}, None
+    if not result["done"]:
+        os.remove(tmp)
+        return input_path, result, None
+    return tmp, result, tmp
+
+
+def emit_cell_fill(result: dict, page_map, is_hwpx: bool = False):
+    """셀 배경그림 꺼내기 결과: 셀마다 한 줄(꺼냄 = success, 그대로 둠 = 사유) + 요약."""
+    if result is None:
+        return
+    if result.get("error"):
+        _print_json({"event": "cellFillDone", "extracted": 0, "error": result["error"]})
+        return
+
+    def fields(cell):
+        # 쪽 지도의 키: HWP는 그림 번호, HWPX는 manifest id(= BinData 파일 이름의 stem).
+        # 연결 그림도 같은 키라 쪽을 찾는다.
+        key = cell.get("binItem")
+        if key is None or page_map is None or not hasattr(page_map, "lookup"):
+            return {}
+        keys = (key,)
+        if is_hwpx:                                   # id · 파일 이름 · stem 순으로 시도
+            name = (cell.get("name") or "").lower()
+            keys = (str(key).lower(), name, Path(name).stem)
+        entries = page_map.lookup(*keys)
+        return _page_fields(entries, page_map.note(*keys), page_map.is_approx(entries))
+
+    for cell in result["done"]:
+        _print_json({"event": "cellFill", "success": True, "name": cell["name"],
+                     "message": f"표 {cell['row']}행 {cell['col']}열 셀 배경 → 그림 개체",
+                     **fields(cell)})
+    for cell in result["skipped"]:
+        _print_json({"event": "cellFill", "success": False, "name": cell.get("name") or "",
+                     "message": f"표 {cell['row']}행 {cell['col']}열 셀 배경 그대로 둠 — {cell['reason']}",
+                     **fields(cell)})
+    _print_json({"event": "cellFillDone", "extracted": len(result["done"]),
+                 "kept": len(result["skipped"])})
+
+
 def emit_done(total_converted: int, total_skipped: int):
     _print_json({
         "event": "done",
@@ -1935,10 +2070,12 @@ def emit_done(total_converted: int, total_skipped: int):
         "totalSkipped": total_skipped,
     })
 
-def emit_scan(images: list):
+def emit_scan(images: list, cell_fills: int = 0):
+    """cellFills = 그림 개체로 꺼낼 수 있는 셀 배경 그림 수(HWP·HWPX, 추가 기능 '셀 배경그림 꺼내기')."""
     _print_json({
         "event": "scan",
         "images": images,
+        "cellFills": cell_fills,
     })
 
 def emit_error(message: str):
@@ -2008,6 +2145,8 @@ def main():
                             help="변환 후 사이즈 조정 적용 (확대/축소 비율 큰 축을 100%로, JPG 용량 절감)")
         parser.add_argument("--link", action="store_true",
                             help="정리 후 포함 그림을 '링크 이미지' 폴더로 꺼내 연결 그림으로 바꿈")
+        parser.add_argument("--cell-fill", action="store_true",
+                            help="정리 전에 표 셀의 배경 그림(그림 채우기)을 일반 그림 개체로 바꿈")
 
         args = parser.parse_args()
 
@@ -2024,7 +2163,10 @@ def main():
         if args.scan:
             # 스캔 모드
             images = processor.scan(input_path)
-            emit_scan(images)
+            cell_fills = 0
+            if hwp_cellfill is not None:
+                cell_fills = hwp_cellfill.scan(input_path)["cells"]
+            emit_scan(images, cell_fills)
         else:
             # 변환 모드
             if not args.output:
@@ -2038,21 +2180,20 @@ def main():
                 except OSError:
                     pass
             stale_output = os.path.isfile(args.output)   # 지우지 못한(열려 있는) 옛 결과
-            if isinstance(processor, HwpxProcessor):
-                processor.convert(input_path, args.output, args.mode)
-                # HWPX: 변환이 끝난 출력 zip에 후처리로 사이즈 조정
-                # (변환된 벡터는 원본 바이트를 넘겨 다운샘플 대신 작게 재렌더 — 선 또렷)
-                if args.size_adjust:
+            # 셀 배경그림 꺼내기: 원본의 임시 사본에서 먼저 하고, 그 사본을 정리한다.
+            cell_result, cell_tmp = None, None
+            if args.cell_fill:
+                input_path, cell_result, cell_tmp = extract_cell_fills(processor, input_path)
+            try:
+                convert_document(processor, input_path, args)
+            finally:
+                if cell_tmp:
                     try:
-                        size_adjust_hwpx(args.output,
-                                         vector_origins=getattr(processor, "vector_origins", None),
-                                         page_map=getattr(processor, "page_map", None),
-                                         vector_rotations=getattr(processor, "vector_rotations", None))
-                    except Exception as e:
-                        emit_error(f"사이즈 조정 실패: {e}")
-            else:
-                # HWP(OLE): COM 세션 안에서 변환 직후 사이즈 조정(WMF 윈도우 익스텐트가 필요)
-                processor.convert(input_path, args.output, args.mode, size_adjust=args.size_adjust)
+                        os.remove(cell_tmp)
+                    except OSError:
+                        pass
+            emit_cell_fill(cell_result, getattr(processor, "page_map", None),
+                           isinstance(processor, HwpxProcessor))
             # 연결 그림: 정리(변환·사이즈·회전)가 모두 끝난 결과 문서에 마지막으로 적용
             if args.link and stale_output:
                 _print_json({"event": "linkDone", "linked": 0,
@@ -2065,6 +2206,26 @@ def main():
         import traceback
         emit_error(f"워커 내부 오류: {e}\n{traceback.format_exc()}")
         sys.exit(1)
+
+
+def convert_document(processor, input_path: str, args):
+    """정리(변환·회전·사이즈 조정) 본체. 결과는 args.output에 쓴다."""
+    if isinstance(processor, HwpxProcessor):
+        processor.convert(input_path, args.output, args.mode)
+        # HWPX: 변환이 끝난 출력 zip에 후처리로 사이즈 조정
+        # (변환된 벡터는 원본 바이트를 넘겨 다운샘플 대신 작게 재렌더 — 선 또렷)
+        if args.size_adjust:
+            try:
+                size_adjust_hwpx(args.output,
+                                 vector_origins=getattr(processor, "vector_origins", None),
+                                 page_map=getattr(processor, "page_map", None),
+                                 vector_rotations=getattr(processor, "vector_rotations", None))
+            except Exception as e:
+                emit_error(f"사이즈 조정 실패: {e}")
+    else:
+        # HWP(OLE): COM 세션 안에서 변환 직후 사이즈 조정(WMF 윈도우 익스텐트가 필요)
+        processor.convert(input_path, args.output, args.mode, size_adjust=args.size_adjust)
+
 
 if __name__ == "__main__":
     main()
