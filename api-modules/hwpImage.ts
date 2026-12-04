@@ -118,11 +118,11 @@ export const hwpImageModule: ApiModule = {
           return res.status(400).json({ error: "HWP 또는 HWPX 파일만 지원합니다." });
         }
 
-        // 출력 경로: 원본 옆에 "변환_원본이름.hwp/hwpx". 링크 걸기를 켜면 그림이 빠진 다른 문서가
+        // 출력 경로: 원본 옆에 "(변환) 원본이름.hwp/hwpx". 링크 걸기를 켜면 그림이 빠진 다른 문서가
         // 되므로 "(변환+링크) 원본이름.hwp/hwpx"로 따로 저장한다(그림이 든 변환본을 덮어쓰지 않게).
         const dir = path.dirname(filePath);
         const baseName = path.basename(filePath, ext);
-        const outputPath = path.join(dir, link ? `(변환+링크) ${baseName}${ext}` : `변환_${baseName}${ext}`);
+        const outputPath = path.join(dir, link ? `(변환+링크) ${baseName}${ext}` : `(변환) ${baseName}${ext}`);
 
         const workerArgs = ["--input", filePath, "--output", outputPath, "--mode", mode];
         if (sizeAdjust) workerArgs.push("--size-adjust");

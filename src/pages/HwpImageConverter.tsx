@@ -647,7 +647,7 @@ export default function HwpImageConverter() {
               onToggle={() => setCellFillOut((v) => !v)}
               disabled={busy}
               label="셀 배경그림 꺼내기"
-              desc="셀 배경으로 삽입된 그림 → 일반 개체로"
+              desc="셀 배경으로 삽입된 그림 → 일반 개체"
               title={
                 "표 셀의 배경(셀 테두리/배경 → 그림)으로 들어간 사진을 배경에서 빼고, 같은 자리에\n" +
                 "셀 크기에 맞춘 일반 그림(글자처럼 취급)으로 넣음 — 빈 셀만 (WMF/EMF·연결 그림·HWPX 포함)"
