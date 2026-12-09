@@ -3,6 +3,8 @@ import type { ApiModule } from "./types";
 import { appInfoModule } from "./appInfo";
 import { hwpImageModule } from "./hwpImage";
 import { hwpMergeModule } from "./hwpMerge";
+import { coverModule } from "./cover";
+import { hwpPdfModule } from "./hwpPdf";
 
 /**
  * Backend counterpart to src/modules/registry.tsx. Each entry owns a slice of
@@ -18,6 +20,8 @@ export const apiModules: ApiModule[] = [
   appInfoModule,
   hwpImageModule,
   hwpMergeModule,
+  coverModule,
+  hwpPdfModule,
 ];
 
 /** Mount every registered module on the shared Express app. */

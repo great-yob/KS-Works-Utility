@@ -1,0 +1,43 @@
+{
+  "_comment": "용지별 1장 두께(mm) — 소스\\#세네카.xlsx 의 값. 목록 순서 = 드롭다운 순서. default = 시작할 때 선택되는 값. maxSpineMm = 제본 기계가 묶을 수 있는 최대 책등 폭(mm) — 넘는 입력은 막고 분권을 안내. KS-AutoCover.exe 옆에 papers.json 을 두면 그 파일이 우선합니다.",
+  "papers": [
+    {"name": "모조지", "grams": [
+      {"gram": 70, "thickness": 0.082},
+      {"gram": 80, "thickness": 0.093},
+      {"gram": 100, "thickness": 0.12}
+    ]},
+    {"name": "중질지", "grams": [
+      {"gram": 70, "thickness": 0.103}
+    ]},
+    {"name": "복사용지", "note": "칼라전용", "grams": [
+      {"gram": 90, "thickness": 0.107}
+    ]},
+    {"name": "복사용지", "note": "흑백", "grams": [
+      {"gram": 80, "thickness": 0.109}
+    ]},
+    {"name": "뉴플러스", "grams": [
+      {"gram": 80, "thickness": 0.081},
+      {"gram": 100, "thickness": 0.102}
+    ]},
+    {"name": "엠매트", "grams": [
+      {"gram": 80, "thickness": 0.08},
+      {"gram": 100, "thickness": 0.113}
+    ]},
+    {"name": "아르떼", "grams": [
+      {"gram": 90, "thickness": 0.127},
+      {"gram": 105, "thickness": 0.16}
+    ]},
+    {"name": "랑데부", "grams": [
+      {"gram": 90, "thickness": 0.124},
+      {"gram": 105, "thickness": 0.15}
+    ]}
+  ],
+  "sizes": [
+    {"label": "210 × 297", "template": "210-297.hwp"},
+    {"label": "190 × 260", "template": "190-260.hwp"},
+    {"label": "188 × 257", "template": "188-257.hwp"},
+    {"label": "182 × 257", "template": "182-257.hwp"}
+  ],
+  "default": {"paper": "모조지", "gram": 80, "duplex": true, "template": "210-297.hwp"},
+  "maxSpineMm": 60
+}

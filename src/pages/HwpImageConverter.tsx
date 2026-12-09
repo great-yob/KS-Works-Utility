@@ -690,7 +690,7 @@ export default function HwpImageConverter() {
                   className="hidden"
                 />
                 <UploadCloud className="w-7 h-7 text-teal-400 mb-1.5" />
-                <p className="text-white text-sm font-medium">HWP/HWPX 파일 드래그</p>
+                <p className="text-white text-sm font-medium">HWP/HWPX 파일 첨부</p>
                 <p className="text-slate-500 text-[13px] mt-0.5">한글 2010(.hwp) · 한글 2022(.hwpx)</p>
               </div>
             ) : (

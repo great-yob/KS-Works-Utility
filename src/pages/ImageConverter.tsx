@@ -331,7 +331,7 @@ export default function ImageConverter() {
                   className="hidden"
                 />
                 <UploadCloud className="w-7 h-7 text-indigo-400 mb-1.5" />
-                <p className="text-white text-sm font-medium">폴더/파일 드래그</p>
+                <p className="text-white text-sm font-medium">폴더/파일 첨부</p>
                 <p className="text-slate-500 text-[13px] mt-0.5">PNG · GIF · TIFF · SVG · WMF · WEBP 등</p>
               </div>
             ) : (

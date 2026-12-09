@@ -285,7 +285,7 @@ export default function PdfCompressor() {
               >
                 <input id="file-input" type="file" ref={fileInputRef} onChange={handleFileChange} accept=".pdf,application/pdf" className="hidden" />
                 <FileUp className="w-7 h-7 text-blue-400 mb-1.5" />
-                <p className="text-white text-sm font-medium">PDF 드래그 또는 클릭</p>
+                <p className="text-white text-sm font-medium">PDF 파일 첨부</p>
                 <p className="text-slate-500 text-[13px] mt-0.5">최대 500MB</p>
               </div>
             ) : (

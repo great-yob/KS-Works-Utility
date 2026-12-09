@@ -645,7 +645,7 @@ export default function HwpMerger() {
             >
               <UploadCloud className="w-7 h-7 text-emerald-400 mb-1.5" />
               <p className="text-white text-sm font-medium">
-                {status === "scanning" ? "문서를 검사하는 중…" : "HWP/HWPX 파일 또는 폴더 드래그"}
+                {status === "scanning" ? "문서를 검사하는 중…" : "HWP/HWPX 파일 또는 폴더 첨부"}
               </p>
               <p className="text-slate-500 text-[13px] mt-0.5">
                 이름순 정렬 · 순서는 목록에서 변경 가능

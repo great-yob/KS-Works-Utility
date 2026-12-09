@@ -2127,6 +2127,26 @@ def main():
         sys.stdout.flush()
         # 한글이 응답하지 않아 버려 둔 COM 스레드가 종료를 붙잡지 않도록 즉시 끝낸다.
         os._exit(code)
+    # 표지 제작(hwp_cover)·PDF 변환(hwp_topdf)도 같은 방식 — 인자는 명령 + 작업 JSON 경로.
+    if len(sys.argv) >= 3 and sys.argv[1] in ("--cover-info", "--cover-make", "--cover-probe",
+                                               "--pdf-info", "--pdf", "--pdf-cleanup"):
+        try:
+            import pythoncom
+            pythoncom.CoInitialize()
+        except Exception:
+            pass
+        try:
+            if sys.argv[1].startswith("--cover"):
+                from hwp_cover import main as cover_main
+                code = cover_main(sys.argv[1], sys.argv[2])
+            else:
+                from hwp_topdf import main as pdf_main
+                code = pdf_main(sys.argv[1], sys.argv[2])
+        except Exception as e:
+            _print_json({"event": "error", "error": f"워커 오류: {type(e).__name__}: {e}"})
+            code = 1
+        sys.stdout.flush()
+        os._exit(code)
 
     try:
         try:

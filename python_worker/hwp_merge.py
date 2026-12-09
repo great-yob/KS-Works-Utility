@@ -185,14 +185,18 @@ def _registered_hangul_exe() -> str:
 
 
 def _installed_hangul_exes() -> set:
-    """Hnc 폴더 아래 설치된 Hwp.exe들 (2010: Hwp80\\Hwp.exe, 2018+: Office 20xx\\HOffice1xx\\Bin\\Hwp.exe)."""
+    """Hnc 폴더 아래 설치된 Hwp.exe들 (2010: Hwp80\\Hwp.exe, 2018+: Office 20xx\\HOffice1xx\\Bin\\Hwp.exe).
+
+    한글 2007(Haansoft)은 Program Files가 아니라 시스템 드라이브 바로 아래 C:\\HNC\\Hwp70\\Hwp.exe에
+    설치된다(제작 PC 실측 — 제거 정보에 설치 위치가 비어 있어 MSI 구성 요소 경로로 찾았음)."""
     import glob
     found = set()
-    for root in {os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramW6432"), os.environ.get("ProgramFiles")}:
-        if not root:
-            continue
+    roots = [os.path.join(r, "Hnc") for r in
+             {os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramW6432"), os.environ.get("ProgramFiles")} if r]
+    roots.append(os.path.join((os.environ.get("SystemDrive") or "C:") + "\\", "HNC"))
+    for root in roots:
         for pattern in ("*\\Hwp.exe", "*\\Bin\\Hwp.exe", "*\\*\\Bin\\Hwp.exe"):
-            found.update(os.path.normcase(p) for p in glob.glob(os.path.join(root, "Hnc", pattern)))
+            found.update(os.path.normcase(p) for p in glob.glob(os.path.join(root, pattern)))
     return found
 
 
@@ -303,8 +307,54 @@ def _typeinfo_name(dispatch) -> str:
         return ""
 
 
+def com_server_pid(unk):
+    """COM 프록시 뒤에 있는 서버 프로세스의 PID(아래 16비트). 읽지 못하면 None.
+
+    인터페이스를 표준 OBJREF로 마샬링하면 IPID의 Data2(OBJREF 오프셋 52)가 서버 PID다 — PID가
+    0xFFFF를 넘으면 0xFFFF로 잘린다. 실측(한글 2010): 숨긴 자동화 한글과 사용자가 연 한글의 ROT
+    항목이 각각 제 PID를 정확히 돌려줌. 마샬링 데이터는 바로 풀어(CoReleaseMarshalData) 참조가 남지 않게 한다."""
+    import pythoncom
+    try:
+        stream = pythoncom.CreateStreamOnHGlobal()
+        pythoncom.CoMarshalInterface(stream, pythoncom.IID_IUnknown, unk, 0, 0)  # MSHCTX_LOCAL, NORMAL
+        stream.Seek(0, 0)
+        data = stream.Read(64)
+        stream.Seek(0, 0)
+        pythoncom.CoReleaseMarshalData(stream)
+    except Exception:
+        return None
+    if len(data) < 54 or struct.unpack_from("<II", data, 0) != (0x574F454D, 1):   # 'MEOW', OBJREF_STANDARD
+        return None
+    return struct.unpack_from("<H", data, 52)[0]
+
+
+def is_server(unk, pid: int):
+    """unk가 pid 프로세스의 개체인가: True / False / None(알 수 없음 — OBJREF를 못 읽었거나, PID가
+    16비트를 넘어 잘린 값과 구별되지 않음)."""
+    got = com_server_pid(unk)
+    if got is None:
+        return None
+    if pid <= 0xFFFF:
+        return got == pid
+    return None if got in (0xFFFF, pid & 0xFFFF) else False
+
+
+def created_pid(raw, created: set):
+    """방금 Dispatch로 띄운 한글의 PID. 그사이 사용자가 연 한글도 새로 생겼을 수 있으므로 PID 차이가
+    하나뿐일 때만 그것을 믿고, 여럿이면 COM 서버 PID로 고른다. 모르면 None(끝낼 때 Quit만 함)."""
+    if len(created) == 1:
+        return next(iter(created))
+    got = com_server_pid(raw._oleobj_)
+    matches = [p for p in created if p == got or (p > 0xFFFF and got in (0xFFFF, p & 0xFFFF))]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _attach_newer(exe: str, timeout: float):
-    """exe를 '-Automation'으로 띄워 ROT에 새로 생긴 항목에 붙는다 → (자동화 객체, Popen). 실패하면 예외."""
+    """exe를 '-Automation'으로 띄워 ROT에 새로 생긴 항목에 붙는다 → (자동화 객체, Popen). 실패하면 예외.
+
+    사용자가 그사이 연 한글도 ROT에 '!HwpObject.80.n'으로 올라온다(실측 — 번호는 PID가 아니라 차례).
+    그래서 새 항목마다 서버 PID를 확인해 우리가 띄운 프로세스의 것에만 붙는다 — 사용자의 한글에 붙으면
+    그 문서를 닫고(Clear) 끝내 버린다. PID를 확인할 수 없을 때만 예전처럼 처음 나타난 항목에 붙는다."""
     import pythoncom
     import win32com.client.dynamic
 
@@ -313,17 +363,34 @@ def _attach_newer(exe: str, timeout: float):
         proc = subprocess.Popen([exe, "-Automation"])
         try:
             deadline = time.time() + timeout
-            while True:
+            table = pythoncom.GetRunningObjectTable()
+            others = set()                      # 다른 프로세스의 항목(사용자가 연 한글)
+            obj = None
+            while obj is None:
                 if proc.poll() is not None:
                     raise RuntimeError("한글이 바로 종료됨")
                 if time.time() > deadline:
                     raise TimeoutError("한글 자동화 개체가 나타나지 않음")
                 fresh = {name: mk for name, mk in _rot_entries(pythoncom).items()
-                         if name.startswith(ROT_PREFIX) and name not in known}
-                if fresh:
-                    break
-                time.sleep(0.3)
-            obj = pythoncom.GetRunningObjectTable().GetObject(fresh[sorted(fresh)[0]])
+                         if name.startswith(ROT_PREFIX) and name not in known and name not in others}
+                unknown = None
+                for name in sorted(fresh):
+                    try:
+                        candidate = table.GetObject(fresh[name])
+                    except Exception:
+                        continue
+                    mine = is_server(candidate, proc.pid)
+                    if mine:
+                        obj = candidate
+                        break
+                    if mine is False:
+                        others.add(name)
+                    elif unknown is None:
+                        unknown = candidate
+                if obj is None and unknown is not None:
+                    obj = unknown
+                if obj is None:
+                    time.sleep(0.3)
             raw = win32com.client.dynamic.Dispatch(obj.QueryInterface(pythoncom.IID_IDispatch))
             # 등록을 되돌리기 전에 형식 정보를 받아 두고(한글이 라이브러리를 읽음) 맞는지 확인한다.
             for name in ("HInsertFile", "HParaShape"):
@@ -353,8 +420,7 @@ def start_hangul(timeout: float):
             major = _exe_major(_registered_hangul_exe())
     before = _hangul_pids()
     raw = win32com.client.dynamic.Dispatch("HWPFrame.HwpObject")
-    created = _hangul_pids() - before
-    return raw, (created.pop() if len(created) == 1 else None), major
+    return raw, created_pid(raw, _hangul_pids() - before), major
 
 
 def _megabytes(path: str) -> float:

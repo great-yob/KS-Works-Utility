@@ -7,6 +7,8 @@ import type { ReactNode, SVGProps } from "react";
  *    도려낸 글자 모양이 흰색으로 보이게 했다.
  *  - 이미지 변환기: converter/icons/convert.svg 그대로(그림 + 화살표 배지).
  *  - PDF 압축기: autocover/icons/pdf.svg(붉은 PDF 문서).
+ *  - 표지 제작: 상황판의 편집 용지 그림(흰 표지 + 주황 책등 + 재단선).
+ *  - PDF 변환: 한글 합본처럼 겹친 두 장 — 뒤 한글 문서, 앞 PDF 문서.
  * 삽입그림 정리기는 배지 대신 문서 앞의 그림(converter/icons/hwp.svg의 구성). 배지는 convert.svg와 같은 구성 — 어두운 테두리 원(배경에서 도려낸 듯) + 색 원 + 어두운 기호.
  */
 
@@ -105,6 +107,59 @@ export function PdfCompressIcon(props: IconProps) {
       <Badge color="#60A5FA">
         <path d="M15.3 13.9L17.6 15.7L19.9 13.9M14.6 17.3H20.6M15.3 20.7L17.6 18.9L19.9 20.7" stroke={INK} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
       </Badge>
+    </svg>
+  );
+}
+
+/**
+ * 표지 제작 — 상황판의 편집 용지 그림 그대로: 흰 표지 한 장 가운데 주황 책등, 네 모서리와 책등 양 끝의
+ * 재단선(CoverBoard의 Sheet를 24 격자로 줄임).
+ */
+export function CoverIcon(props: IconProps) {
+  const [l, t, r, b] = [1, 4.4, 23, 19.6]; // 종이(가로:세로 ≈ 452:313)
+  const inset = 2.5; // 재단선
+  const gap = 0.75;
+  const [cx, half] = [12, 1.9]; // 책등
+  const marks = [
+    [l, 1],
+    [r, -1],
+  ]
+    .flatMap(([x0, sx]) =>
+      [
+        [t, 1],
+        [b, -1],
+      ].map(
+        ([y0, sy]) =>
+          `M${x0 + sx * inset} ${y0 + sy * 0.5}V${y0 + sy * (inset - gap)}M${x0 + sx * 0.5} ${y0 + sy * inset}H${x0 + sx * (inset - gap)}`
+      )
+    )
+    .concat(
+      [cx - half, cx + half].map(
+        (x) => `M${x} ${t + 0.5}V${t + inset - gap}M${x} ${b - 0.5}V${b - inset + gap}`
+      )
+    )
+    .join("");
+  return (
+    <svg viewBox="0 0 24 24" fill="none" {...props}>
+      <rect x={l} y={t} width={r - l} height={b - t} rx={0.8} fill="#F4F5F7" />
+      <rect x={cx - half} y={t + inset} width={half * 2} height={b - t - 2 * inset} fill="#FFA000" />
+      <path d={marks} stroke="#2A2F38" strokeWidth={0.8} strokeLinecap="round" />
+    </svg>
+  );
+}
+
+const PDF_PAGE_BASE = "M6 2H14L20 8V20A2 2 0 0 1 18 22H6A2 2 0 0 1 4 20V4A2 2 0 0 1 6 2Z";
+
+/** PDF 변환 — 한글 합본처럼 문서 두 장을 겹침: 뒤에 한글 문서, 앞에 붉은 PDF 문서(어두운 테두리로 도려냄). */
+export function PdfConvertIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" {...props}>
+      <HwpPage transform="translate(0.3 0.2) scale(0.55)" />
+      <g transform="translate(8 6.6) scale(0.74)">
+        <path d={PDF_PAGE_BASE} fill={DARK} stroke={DARK} strokeWidth="2.6" strokeLinejoin="round" />
+        <path d={PDF_PAGE_BASE} fill="#F4F5F7" />
+        <path d={PDF_PAGE} fill="#EF5350" />
+      </g>
     </svg>
   );
 }

@@ -40,13 +40,15 @@ export function fromText(line: string, toneOf: (tag: string) => LogTone = () => 
   return m ? log(m[1], m[2], toneOf(m[1])) : log("", line);
 }
 
-export type Accent = "teal" | "emerald" | "indigo" | "blue";
+export type Accent = "teal" | "emerald" | "indigo" | "blue" | "amber" | "rose";
 
 const SUCCESS: Record<Accent, { tag: string; chip: string }> = {
   teal: { tag: "text-teal-300", chip: "bg-teal-400/20 ring-teal-400/30" },
   emerald: { tag: "text-emerald-300", chip: "bg-emerald-400/20 ring-emerald-400/30" },
   indigo: { tag: "text-indigo-300", chip: "bg-indigo-400/20 ring-indigo-400/30" },
   blue: { tag: "text-blue-300", chip: "bg-blue-400/20 ring-blue-400/30" },
+  amber: { tag: "text-amber-300", chip: "bg-amber-400/20 ring-amber-400/30" },
+  rose: { tag: "text-rose-300", chip: "bg-rose-400/20 ring-rose-400/30" },
 };
 
 const STYLES: Record<Exclude<LogTone, "success">, { row: string; tag: string; chip: string }> = {

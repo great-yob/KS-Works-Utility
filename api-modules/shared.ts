@@ -1,6 +1,7 @@
 import path from "path";
 import os from "os";
 import fs from "fs";
+import { execFile } from "child_process";
 import multer from "multer";
 
 /**
@@ -72,6 +73,72 @@ export function getHwpWorkerCommand(args: string[]): { cmd: string; args: string
 export const tempDir = path.join(os.tmpdir(), "pdf-compressor-temp");
 if (!fs.existsSync(tempDir)) {
   fs.mkdirSync(tempDir, { recursive: true });
+}
+
+/** 작업마다 쓰는 임시 폴더(작업 정보 JSON 등). 끝나면 removeWorkDir로 통째로 지운다. */
+export function makeWorkDir(prefix: string): string {
+  const dir = path.join(tempDir, `${prefix}-${Date.now()}-${Math.round(Math.random() * 1e6)}`);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+export function removeWorkDir(dir: string) {
+  fs.rm(dir, { recursive: true, force: true }, () => {});
+}
+
+/** NDJSON 출력을 이벤트 배열로(잘못된 줄은 건너뜀). */
+export function parseNdjson(text: string): any[] {
+  const events: any[] = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      events.push(JSON.parse(line));
+    } catch {
+      // 잘못된 줄은 무시
+    }
+  }
+  return events;
+}
+
+/**
+ * HWP 워커를 `<명령> <job.json>` 형식으로 한 번 실행하고 NDJSON 이벤트를 돌려준다
+ * (--merge-scan, --cover-info, --cover-make, --pdf-info 처럼 금방 끝나는 명령용). 워커가 0이 아닌
+ * 코드로 끝나도 출력한 이벤트(대개 error)는 그대로 돌려주고, 실행 자체가 안 되면 예외를 던진다.
+ */
+export function runHwpWorkerJob(command: string, job: object, timeoutMs = 120000): Promise<any[]> {
+  const dir = makeWorkDir("job");
+  const jobPath = path.join(dir, "job.json");
+  fs.writeFileSync(jobPath, JSON.stringify(job), "utf-8");
+  const { cmd, args } = getHwpWorkerCommand([command, jobPath]);
+  return new Promise((resolve, reject) => {
+    execFile(
+      cmd,
+      args,
+      { maxBuffer: 1024 * 1024 * 50, timeout: timeoutMs, windowsHide: true, encoding: "utf-8" },
+      (error, stdout) => {
+        removeWorkDir(dir);
+        const events = parseNdjson(stdout || "");
+        if (events.length === 0 && error) {
+          reject(error);
+        } else {
+          resolve(events);
+        }
+      }
+    );
+  });
+}
+
+/**
+ * Electron 클립보드(서버가 Electron 메인 프로세스 안에서 돌 때만). 개발 모드(tsx, ESM)에는
+ * require가 없거나 electron 패키지가 실행 파일 경로 문자열만 돌려주므로 null.
+ */
+export function electronClipboard(): { readBuffer(format: string): Buffer; clear(): void } | null {
+  try {
+    const electron = require("electron");
+    return electron && typeof electron === "object" && electron.clipboard ? electron.clipboard : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Shared multer instance: disk storage into tempDir, 500MB cap. */
