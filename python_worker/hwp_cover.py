@@ -736,8 +736,21 @@ def _objects_in(hwp, list_id: int, before=None) -> list:
     return out
 
 
+def _page_controls_in(hwp, list_id: int) -> list:
+    """list_id 목록에 붙은 쪽 설정 컨트롤 [(컨트롤, 앵커)] — 문서 순서."""
+    out = []
+    ctrl = hwp.HeadCtrl
+    while ctrl is not None:
+        if ctrl.CtrlID in PAGE_CONTROLS:
+            where = _anchor(ctrl)
+            if where and where[0] == list_id:
+                out.append((ctrl, where))
+        ctrl = ctrl.Next
+    return out
+
+
 def _page_two_start(hwp):
-    """물리 2쪽이 시작하는 (목록, 문단, 글자). 한 쪽짜리면 None."""
+    """물리 2쪽이 시작하는 (목록, 문단, 글자). 한 쪽짜리면 None. 문단 처음에서 시작하면 글자 = 0."""
     info = hwp.XHwpDocuments.Active_XHwpDocument.XHwpDocumentInfo
     on_page = lambda: int(info.CurrentPage)            # 0부터
     hwp.MovePos(2, 0, 0)
@@ -748,7 +761,9 @@ def _page_two_start(hwp):
         if pos == prev:
             break
         if on_page() >= 1:
-            cut = pos
+            # 캐럿은 문단 첫머리의 구역·단 정의(새 구역으로 시작하는 2쪽: (0,1,16), 실측)나
+            # 떠 있는 개체 앞에 설 수 없어 그 뒤 위치를 준다 — 문단 가운데가 아니라 문단 처음이다.
+            cut = (pos[0], pos[1], 0)
             break
         prev = pos
     # 앞 문단이 2쪽으로 이어지면 그 문단 안에서 2쪽 첫 줄을 찾는다
@@ -924,14 +939,18 @@ def _manuscript_session(job: dict, watch, result: dict):
             hwp.MovePos(3, 0, 0)                        # 문서 끝
         last_char, last_para = hwp.CharShape, hwp.ParaShape
         if cut:
-            hwp.SetPos(*cut)
+            if cut[2] == 0 and cut[1] > 0:
+                # 문단 처음에서 자를 때는 앞 문단 끝부터 지운다. 그 문단 처음부터 지우면 캐럿이 설 수
+                # 없는 첫머리 컨트롤(2쪽부터 새 구역이면 구역·단 정의)이 남아, 글상자에 2구역이
+                # 따라 들어가고 그 컨트롤을 지우다 한글이 예외를 냈다(실측).
+                hwp.SetPos(cut[0], cut[1] - 1, 0)
+                hwp.MovePos(7, 0, 0)                    # 문단 끝
+            else:
+                hwp.SetPos(*cut)
             hangul.run("MoveSelDocEnd")
             hangul.run("Delete")
             hangul.run("Cancel")
-            if cut[2]:                                  # 문단 가운데서 잘랐으면 지울 빈 문단을 덧붙임
-                hangul.add_tail_paragraph()
-        else:
-            hangul.add_tail_paragraph()
+        hangul.add_tail_paragraph()                     # 끼워 넣은 뒤 지울 빈 문단
         watch.end()
         watch.begin(MS_SAVE_TIMEOUT, step="save")
         if not hangul.save_as(page1, "HWP"):
@@ -940,7 +959,7 @@ def _manuscript_session(job: dict, watch, result: dict):
         watch.end()
 
         # ── 2. 표지: 빈 글상자를 넣고 열어 그 안에 1쪽을 끼워 넣기 ──
-        margins = (geo["left"], geo["right"], geo["top"], geo["bottom"])
+        margins = (geo["left"], geo["right"], geo["top"], geo["bottom"] - int(job.get("shrinkBottom") or 0))
         placed_box = add_text_box(cover, geo["w"], geo["h"], margins)
         result["box"] = {"x": placed_box["x"], "y": placed_box["y"], "w": geo["w"], "h": geo["h"]}
         watch.begin(MS_OPEN_TIMEOUT, step="cover")
@@ -983,26 +1002,25 @@ def _manuscript_session(job: dict, watch, result: dict):
             if tuple(hwp.GetPos())[1] < end[1]:
                 break
         hangul.run("Cancel")
-        removed = []
-        ctrl = hwp.HeadCtrl
-        doomed = []
-        while ctrl is not None:
-            where = _anchor(ctrl)
-            if where and where[0] == box_list and ctrl.CtrlID in PAGE_CONTROLS:
-                doomed.append(ctrl)
-            ctrl = ctrl.Next
-        for ctrl in doomed:
-            removed.append(ctrl.CtrlID)
-            hwp.DeleteCtrl(ctrl)                        # 지워도 False를 돌려줌(실측) — 아래서 다시 셈
-        left_over = 0
-        ctrl = hwp.HeadCtrl
-        while ctrl is not None:
-            where = _anchor(ctrl)
-            if where and where[0] == box_list and ctrl.CtrlID in PAGE_CONTROLS:
-                left_over += 1
-            ctrl = ctrl.Next
+        # 하나 지울 때마다 다시 찾는다: 구역 정의를 지우면 딸린 단 정의도 함께 사라져, 미리 모아 둔
+        # 컨트롤을 지우려 하면 한글이 예외를 낸다(실측). DeleteCtrl은 지워도 False를 돌려준다(실측).
+        removed, stuck = [], set()
+        for _ in range(64):
+            found = [(c, w) for c, w in _page_controls_in(hwp, box_list) if (c.CtrlID, w) not in stuck]
+            if not found:
+                break
+            ctrl, where = found[0]
+            ident = (ctrl.CtrlID, where)
+            try:
+                hwp.DeleteCtrl(ctrl)
+            except Exception:
+                pass
+            if any((c.CtrlID, w) == ident for c, w in _page_controls_in(hwp, box_list)):
+                stuck.add(ident)
+            else:
+                removed.append(ident[0])
         result["removed"] = sorted(set(removed))
-        result["leftOver"] = left_over
+        result["leftOver"] = len(_page_controls_in(hwp, box_list))
         watch.end()
 
         # ── 3. 떠 있는 개체를 원래 자리로 ──
@@ -1058,7 +1076,9 @@ def _manuscript_session(job: dict, watch, result: dict):
         result["error"] = str(e)
     except Exception as e:
         if not watch.abandoned:
-            result["error"] = f"원고를 넣는 중 오류가 발생했습니다 ({type(e).__name__}: {e})"
+            step = (watch.current() or {}).get("step")
+            where = f" — {MS_STEPS.get(step, step)}" if step else ""
+            result["error"] = f"원고를 넣는 중 오류가 발생했습니다{where} ({type(e).__name__}: {e})"
     finally:
         if hangul is not None and not watch.abandoned:
             watch.begin(MS_QUIT_TIMEOUT, step="quit")
@@ -1146,28 +1166,28 @@ def make_with_manuscript(template: str, output: str, spine: int, manuscript: str
         except Exception:
             pass
 
-        best = None
-        errors = []
-        for n, engine in enumerate(engines):
-            attempt_dir = os.path.join(work, f"try{n + 1}")
+        tries = 0
+
+        def run(engine: str, shrink: int = 0) -> dict:
+            """한 번 시도: 표지를 새로 만들어 원고 1쪽을 넣고 줄 배치를 비교한다.
+            shrink = 글상자 아래 안 여백을 줄일 양(HWPUNIT)."""
+            nonlocal tries
+            tries += 1
+            attempt_dir = os.path.join(work, f"try{tries}")
             os.makedirs(attempt_dir, exist_ok=True)
             cover = os.path.join(attempt_dir, "cover.hwp")
             make_cover(template, cover, spine)
             job = {"engine": engine, "src": src, "cover": cover, "trim": template_trim_mm(template),
                    "page1": os.path.join(attempt_dir, "page1.hwp"), "out": os.path.join(attempt_dir, "out.hwp"),
-                   "paraTops": para_tops}
+                   "paraTops": para_tops, "shrinkBottom": shrink}
             attempt = _manuscript_attempt(job)
             if not attempt.get("ok"):
-                errors.append(attempt.get("error") or "원고를 넣지 못했습니다")
-                if "편집 용지" in errors[-1]:
-                    break                               # 용지가 다르면 다른 한글로 해도 같다
-                continue
+                return attempt
             attempt["out"] = job["out"]
             got = box_lines(job["out"])
             if got is None:
                 attempt.update(ok=False, error="저장된 표지에서 글상자를 찾지 못했습니다")
-                errors.append(attempt["error"])
-                continue
+                return attempt
             lines, cur_w, cur_h = got
             box = attempt["box"]
             cut = attempt.get("cut")
@@ -1177,6 +1197,30 @@ def make_with_manuscript(template: str, output: str, spine: int, manuscript: str
             # 한글 2010은 저장하며 1~2단위 줄이기도 한다(84188 → 84187, 실측) — 늘어난 것만 본다
             check["grew"] = cur_w > box["w"] + BOX_SLACK or cur_h > box["h"] + BOX_SLACK
             attempt["check"] = check
+            attempt["growth"] = cur_h - box["h"]
+            return attempt
+
+        best = None
+        errors = []
+        for engine in engines:
+            attempt = run(engine)
+            # 쪽에서는 떠 있는 개체가 본문 아래 여백까지 내려와도 되지만(실측: 줄 칸 합이 표 높이보다
+            # 735 큰 1쪽짜리 표 — 아래 여백으로 1.2mm), 글상자는 그만큼 늘어나고 앞면 칸 가운데
+            # 맞춤으로 내용 전체가 절반만큼 올라간다. 아래 안 여백을 늘어난 만큼 줄여 다시 만들면
+            # 글상자는 용지 크기 그대로, 넘친 부분은 원고처럼 아래 여백에 놓인다.
+            growth = attempt.get("growth", 0)
+            if attempt.get("ok") and attempt["check"]["grew"] \
+                    and 0 < growth <= (attempt.get("geometry") or {}).get("bottom", 0):
+                again = run(engine, growth)
+                if again.get("ok") and _score(again) > _score(attempt):
+                    again["shrunk"] = growth
+                    attempt = again
+            if not attempt.get("ok"):
+                errors.append(attempt.get("error") or "원고를 넣지 못했습니다")
+                if "편집 용지" in errors[-1]:
+                    break                               # 용지가 다르면 다른 한글로 해도 같다
+                continue
+            check = attempt["check"]
             if best is None or _score(attempt) > _score(best):
                 best = attempt
             if check["same"] == check["total"] and not check["extra"] and not check["grew"] \

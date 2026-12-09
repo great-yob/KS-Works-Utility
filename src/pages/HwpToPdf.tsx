@@ -442,7 +442,7 @@ export default function HwpToPdf() {
       </section>
 
       {/* ===== Right: 파일 / 결과 ===== */}
-      <div className="grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,2fr)_minmax(0,5fr)] gap-4 min-h-0 min-w-0">
+      <div className="grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,2fr)_minmax(0,3fr)] gap-4 min-h-0 min-w-0">
         {/* ----- 파일 ----- */}
         <section
           onDragOver={handleDragOver}

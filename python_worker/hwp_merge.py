@@ -589,6 +589,11 @@ class Watchdog:
             self._deadline = None
             self._step = None
 
+    def current(self):
+        """지금 마감이 걸린 단계(없으면 None)."""
+        with self._lock:
+            return self._step
+
     def expired(self):
         with self._lock:
             if self._deadline is not None and time.monotonic() > self._deadline:
