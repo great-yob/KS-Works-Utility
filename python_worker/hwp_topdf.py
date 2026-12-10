@@ -5,13 +5,15 @@ KS-AutoCover의 topdf.py(완성 표지 → PDF, 2026-11-30 ~ 12-02 한글 2010 +
 사람이 손으로 하던 순서 그대로입니다:
   1. 숨긴 한글(우리 인스턴스 — 사용자가 연 한글은 건드리지 않음)로 문서를 엽니다.
   2. 문서 첫 구역의 용지 크기로 Windows 용지(FORM) 하나를 맞춥니다(처음엔 추가, 이후엔 크기만 바꿈 —
-     용지 목록이 늘지 않음). HPrint의 PrinterPaperSize = 그 용지 번호, PrinterPaperWidth/Length = 같은
-     용지(짧은 변 × 긴 변) — 0으로 두면 한글이 모든 쪽을 가로로 찍어 A4 세로 문서가 잘렸다(실측).
-  3. Adobe PDF로 인쇄합니다. PDF 경로는 미리 Acrobat의 PrinterJobControl 레지스트리에 넣어 저장 창이
-     뜨지 않게 합니다 — 하위 키 `<인쇄 프로그램>:<사용자>`(PDFMaker 방식: OutFile, ViewPrintOutput=0,
-     AddDocInfo=1, JobOptions=프린터 기본 설정이 가리키는 .joboptions)와 문서화된 값(프로그램 전체 경로).
-     32비트 한글의 인쇄는 splwow64.exe를 거치므로 그 이름으로도 넣습니다.
+     용지 목록이 늘지 않음). 가로 문서는 HPrint PrinterPaperSize = 그 용지 번호(PrinterPaperWidth/Length 0),
+     세로 문서는 PrinterPaperWidth/Length = 문서 크기 — 드라이버가 그 크기를 다른 용지로 바꾸면 가로 방식.
+     이유와 실측은 paper_plan. 만든 PDF의 판형은 다시 확인합니다(paper_mismatch).
+  3. Adobe PDF 프린터로 **파일로 인쇄**(PostScript, 작업 폴더)하고, Acrobat Distiller COM이 프린터 기본
+     설정이 가리키는 .joboptions(경성인쇄용 등)로 PDF를 만듭니다(_Distiller — 다음 문서를 인쇄하는 동안
+     함께). v1.4.1까지는 Adobe PDF 포트로 인쇄하고 PDF 경로를 PrinterJobControl 레지스트리에 넣었는데,
+     그사이 사용자가 직접 한 Adobe PDF 인쇄가 그 경로를 가져가는 일이 실제로 있었다(_Distiller 참고).
   4. 같은 이름 PDF는 덮어쓰지 않고 `이름 (1).pdf`, `이름 (2).pdf` …
+  진행: 문서를 열면 쪽 수(pages), 인쇄하는 동안 대기열로 보낸 쪽 수(printing), 인쇄가 끝나면 printed.
 여러 파일은 한글을 최대 WORKERS개(2022는 하나 — WORKERS_BY_MAJOR) 띄워 함께 열되 **인쇄는 한 번에 하나**(겹치면 30개에 1개꼴로 PostScript가
 깨져 PDF가 안 나왔다). 파일당 제한 시간은 없고, STALL_TIMEOUT 동안 **아무 진척이 없을 때만** 멈춘 것으로
 봅니다(한글·드라이버·Distiller의 CPU/IO, 인쇄 작업의 쪽 수). 한글의 '인쇄 중입니다.' 창은 숨깁니다(_Hider).
@@ -28,13 +30,14 @@ KS-AutoCover의 topdf.py(완성 표지 → PDF, 2026-11-30 ~ 12-02 한글 2010 +
     단위로 그대로, '윤곽선'은 드라이버 영역 1바이트만 바뀐다(경성인쇄용 등 다른 설정은 그대로).
     되돌리지 못하고 끝난 경우(강제 종료 등)를 위해 바꾸기 전 값을 파일로 남겨 두고, 다음 변환이 시작할 때
     설정이 우리가 바꾼 그대로면 되돌립니다.
-  * 진행은 NDJSON 이벤트로, 취소는 작업 폴더의 취소 표시 파일로 받습니다 — 강제 종료하면 레지스트리 항목과
-    인쇄 기본 설정을 되돌릴 기회가 없습니다(서버는 한참 기다린 뒤에만 강제 종료).
+  * 진행은 NDJSON 이벤트로, 취소는 작업 폴더의 취소 표시 파일로 받습니다 — 강제 종료하면 인쇄 기본 설정을
+    되돌릴 기회가 없습니다(서버는 한참 기다린 뒤에만 강제 종료).
 
 명령:
   hwp_worker.exe --pdf-info <job.json>   {}                                         → pdfInfo
-  hwp_worker.exe --pdf      <job.json>   {"files", "version", "font", "cancelFile"} → engine/fontMode/file/done
-  hwp_worker.exe --pdf-cleanup <job.json> {"files"}  강제 종료 뒤 정리(트루타입 옵션 되돌림 + 남은 경로 항목) → cleanup
+  hwp_worker.exe --pdf      <job.json>   {"files", "version", "font", "cancelFile"}
+                                         → engine/fontMode/pages/printing/printed/file/done
+  hwp_worker.exe --pdf-cleanup <job.json> {"files"}  강제 종료 뒤 정리(트루타입 옵션 되돌림 + 예전 방식의 경로 항목) → cleanup
 """
 
 import base64
@@ -61,7 +64,7 @@ WORKERS = 3                             # 숨긴 한글 인스턴스 최대 수
 # 하나면 장당 1.2~3.6초·합계 20초, 셋이면 한 장이 12~70초 걸려 합계 31~87초 — 굴림/바탕 문서에서도,
 # TrueType 윤곽선 모드에서도 같음). 2007·2010은 셋이어도 장당 1~1.7초로 고르다.
 WORKERS_BY_MAJOR = {12: 1}
-RETRIES = 1                             # Distiller가 거부한 작업을 다시 인쇄하는 횟수
+RETRIES = 1                             # Distiller가 PDF를 못 만든 문서를 다시 인쇄하는 횟수
 
 # 고를 수 있는 한글 (id → 실행 파일 주 버전). 순서 = 화면 순서.
 VERSIONS = (("2010", 8), ("2007", 7), ("2022", 12))
@@ -74,8 +77,8 @@ STALL_POLL = 1.0
 LAUNCH_TIMEOUT = 60                     # 한글 띄우기(파일과 무관)
 CANCEL_GRACE = 15                       # 취소: 인쇄 중인 것은 이만큼 기다려 줌
 POLL = 0.1
-PDF_POLL = 0.3
-TAKE_GRACE = 3                          # 인쇄 뒤 Acrobat이 경로를 가져갈 때까지
+PROGRESS_POLL = 0.25                    # 인쇄 중인 쪽 수를 알리는 간격
+SPOOL_DRAIN = 60                        # 인쇄가 끝난 뒤 대기열 작업이 PS 파일로 다 나갈 때까지(초)
 
 JOB_KEY = r"Software\Adobe\Acrobat Distiller\PrinterJobControl"
 SETTINGS_KEY = r"Software\Adobe\Acrobat Distiller\AdobePDFSettings"
@@ -84,7 +87,6 @@ HANGUL_PROGRESS = "인쇄 중"             # 한글의 '인쇄 중입니다.' (H
 # forceopen: 읽기 전용 질문 없음 · versionwarning:false: '상위 버전에서 작성한 문서입니다' 창 없음
 OPEN_ARG = "forceopen:true;versionwarning:false"
 MB_OK_IDOK = 0x1                        # SetMessageBoxMode: 확인만 있는 창은 스스로 확인
-ADOBE_PROGRESS = ("Adobe PDF 작성 중", "Creating Adobe PDF")
 
 UM_PER_UNIT = 25400 / 7200              # HWPUNIT(1/7200 inch) → 마이크로미터
 
@@ -117,8 +119,11 @@ class Result:
         self.error = ""
         self.target = None          # 고른 PDF 이름
         self.printed = None         # 한글이 인쇄를 마친 때(monotonic)
-        self.claimed = 0.0          # 인쇄를 시작한 때(벽시계 — Distiller .log 비교용)
+        self.ps = None              # 한글이 인쇄한 PostScript(작업 폴더)
         self.tries = 0
+        self.paper = None           # 첫 구역 용지 (폭, 높이) HWPUNIT — 만든 PDF의 판형 확인용
+        self.pages = 0              # 문서 쪽 수(한글 PageCount, 모르면 0)
+        self.sent = -1              # 인쇄 대기열로 보낸 쪽 수(마지막으로 알린 값)
 
     @property
     def done(self) -> bool:
@@ -137,33 +142,54 @@ def pdf_path(src: str, taken: set) -> str:
 
 
 def form_size_um(width_units: int, height_units: int):
-    """이 쪽 크기(HWPUNIT)에 맞는 용지: 짧은 변 × 긴 변, 마이크로미터, 0.1mm 단위."""
-    a, b = sorted((width_units, height_units))
-    return (round(a * UM_PER_UNIT / 100) * 100, round(b * UM_PER_UNIT / 100) * 100)
+    """이 크기(HWPUNIT, 폭 × 높이 순서 그대로)의 용지: 마이크로미터, 0.1mm 단위."""
+    return (round(width_units * UM_PER_UNIT / 100) * 100, round(height_units * UM_PER_UNIT / 100) * 100)
+
+
+def pdf_page_sizes(path: str) -> set:
+    """PDF 쪽 크기들(pt, 짧은 변 × 긴 변). 못 읽으면(객체 스트림으로 압축 등) 빈 집합."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return set()
+    sizes = set()
+    for m in re.finditer(rb"/MediaBox\s*\[\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s*\]", data):
+        try:
+            x0, y0, x1, y1 = (float(v) for v in m.groups())
+        except ValueError:
+            continue
+        sizes.add(tuple(sorted((round(abs(x1 - x0), 2), round(abs(y1 - y0), 2)))))
+    return sizes
+
+
+def paper_mismatch(path: str, width_units: int, height_units: int) -> str:
+    """만든 PDF의 판형이 문서 첫 구역 용지와 다르면 그 설명, 같거나 못 읽으면 "".
+    Distiller는 사용자 정의 크기를 정수 pt로 반올림한다(441mm = 1250.08pt → 1250) — 1pt(0.35mm)까지는 같다고 봄."""
+    want = sorted((width_units / 100, height_units / 100))        # HWPUNIT → pt (1pt = 100)
+    sizes = pdf_page_sizes(path)
+    if not sizes or any(abs(a - want[0]) <= 1.0 and abs(b - want[1]) <= 1.0 for a, b in sizes):
+        return ""
+    got = min(sizes, key=lambda s: abs(s[0] - want[0]) + abs(s[1] - want[1]))
+    wide = width_units > height_units                               # 문서 방향(폭 × 높이)대로 적는다
+
+    def mm(a_pt, b_pt):
+        a, b = sorted((a_pt * 25.4 / 72, b_pt * 25.4 / 72), reverse=wide)
+        return "×".join(f"{v:.1f}".rstrip("0").rstrip(".") for v in (a, b))
+    return f"판형이 다르게 나왔습니다 — 문서 {mm(*want)}mm → PDF {mm(*got)}mm"
 
 
 def pdf_finished(path: str) -> bool:
-    """Adobe가 다 썼다: %%EOF로 끝난다."""
+    """다 만든 PDF다: %%EOF로 끝난다. Distiller의 PDF는 선형화(빠른 웹 보기)되어 앞쪽(~800바이트)에도
+    %%EOF가 있으므로 '끝 근처에 있다'가 아니라 '그것으로 끝난다'를 본다."""
     try:
         with open(path, "rb") as f:
             f.seek(0, os.SEEK_END)
             size = f.tell()
             if size < 64:
                 return False
-            f.seek(max(0, size - 1024))
-            return b"%%EOF" in f.read()
-    except OSError:
-        return False
-
-
-def distiller_failed(pdf: str, since: float) -> bool:
-    """Distiller가 거부했다: 옆에 `이름.log`가 'No PDF file produced'로 남음(since 이전 log는 남의 것)."""
-    log = os.path.splitext(pdf)[0] + ".log"
-    try:
-        if os.stat(log).st_mtime < since - 2:
-            return False
-        with open(log, "rb") as f:
-            return b"No PDF file produced" in f.read(64 * 1024)
+            f.seek(max(0, size - 64))
+            return f.read().rstrip().endswith(b"%%EOF")
     except OSError:
         return False
 
@@ -189,6 +215,15 @@ def hangul_versions() -> list:
 # ─────────────────────────────────────────
 # 프린터 · 용지
 # ─────────────────────────────────────────
+
+def has_distiller() -> bool:
+    """Acrobat Distiller의 COM(PdfDistiller.PdfDistiller)이 등록돼 있다."""
+    try:
+        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, "PdfDistiller.PdfDistiller"))
+        return True
+    except OSError:
+        return False
+
 
 def has_printer() -> bool:
     import win32print
@@ -217,6 +252,69 @@ def _set_form(width_um: int, height_um: int) -> int:
     finally:
         win32print.ClosePrinter(h)
     return names.index(FORM) + 1
+
+
+def _driver_paper_um(width_units: int, height_units: int):
+    """한글이 PrinterPaperWidth/Length로 넘기는 것과 같은 DEVMODE(폭·길이만, 세로)를 Adobe PDF 드라이버에
+    주면 실제로 어떤 크기의 용지가 되는지(마이크로미터, 폭 × 길이). 인쇄하지 않고 DC만 만들어 물어본다.
+    못 물어보면 None."""
+    import win32con
+    import win32gui
+    import win32print
+    try:
+        h = win32print.OpenPrinter(PRINTER)
+        try:
+            dm = None
+            try:
+                dm = win32print.GetPrinter(h, 9)["pDevMode"]      # 한글이 인쇄를 시작하는 사용자 기본 설정
+            except Exception:
+                pass
+            if dm is None:
+                dm = win32print.GetPrinter(h, 2)["pDevMode"]
+        finally:
+            win32print.ClosePrinter(h)
+        dm.PaperWidth = round(width_units * 254 / 7200)            # 0.1mm
+        dm.PaperLength = round(height_units * 254 / 7200)
+        dm.Orientation = win32con.DMORIENT_PORTRAIT
+        dm.Fields = (dm.Fields & ~(win32con.DM_PAPERSIZE | win32con.DM_FORMNAME)) | (
+            win32con.DM_PAPERWIDTH | win32con.DM_PAPERLENGTH | win32con.DM_ORIENTATION)
+        hdc = win32gui.CreateDC("WINSPOOL", PRINTER, dm)
+        try:
+            dpi_x = win32print.GetDeviceCaps(hdc, win32con.LOGPIXELSX)
+            dpi_y = win32print.GetDeviceCaps(hdc, win32con.LOGPIXELSY)
+            w = win32print.GetDeviceCaps(hdc, win32con.PHYSICALWIDTH)
+            l = win32print.GetDeviceCaps(hdc, win32con.PHYSICALHEIGHT)
+        finally:
+            win32gui.DeleteDC(hdc)
+        if dpi_x <= 0 or dpi_y <= 0:
+            return None
+        return round(w * 25400 / dpi_x), round(l * 25400 / dpi_y)
+    except Exception:
+        return None
+
+
+def paper_plan(width_units: int, height_units: int):
+    """FORM을 맞추고, 이 문서를 정확한 판형으로 찍을 HPrint 값을 돌려줍니다:
+    (PrinterPaperWidth, PrinterPaperLength, PrinterPaperSize).
+
+    실측(2026-12-10, 한글 2010 + Adobe PDF, 441×313mm 표지가 440×313mm PDF로 나온 사고):
+      * PrinterPaperWidth/Length를 주면 한글은 DEVMODE에 **폭·길이만** 넣고(PrinterPaperSize 번호는 버림)
+        방향은 문서대로 정한다. 드라이버는 그 폭·길이를 용지 목록 **앞에서부터** 훑어 ±1mm 안의 첫 용지로
+        바꾼다 — 우리 용지(맨 뒤)가 정확해도 KS-AutoCover가 남긴 313×440 용지가 먼저 잡혔다(445 → 446도).
+      * 0으로 두면 한글은 PrinterPaperSize 번호(= 우리 용지)를 그대로 넘기고 방향은 **늘 가로**로 한다.
+        가로 방향의 논리 쪽은 (용지 길이 × 용지 폭)이므로 용지를 (문서 높이 × 문서 폭)으로 만들면 정확하다.
+    가로 문서는 늘 두 번째 방법 — 기존 결과(세로 용지 + /Rotate 90)와 렌더링까지 같다. 세로 문서는 기존 방법이
+    /Rotate 없는 PDF를 주므로 그대로 쓰되, 드라이버가 다른 용지로 바꿀 때(또는 물어보지 못할 때)만
+    (_driver_paper_um) 두 번째 방법(가로 용지 + /Rotate 90, 보이는 판형은 정확)으로 찍는다.
+    인쇄 차례를 쥔 동안에만 부른다(_set_form)."""
+    if width_units <= height_units:
+        form = form_size_um(width_units, height_units)
+        index = _set_form(*form)                    # 드라이버가 훑는 목록에 정확한 용지가 있는 상태로 물어본다
+        got = _driver_paper_um(width_units, height_units)
+        if got is not None and abs(got[0] - form[0]) <= 300 and abs(got[1] - form[1]) <= 300:
+            return width_units, height_units, index
+        # 다른 용지로 바뀌거나 물어보지 못함 → 판형이 확실한 쪽
+    return 0, 0, _set_form(*form_size_um(height_units, width_units))
 
 
 # ─────────────────────────────────────────
@@ -530,7 +628,7 @@ class FontMode:
 
 
 # ─────────────────────────────────────────
-# Acrobat이 PDF 경로를 찾는 곳
+# Acrobat이 PDF 경로를 찾는 곳 — 예전 방식(v1.4.1까지)이 남긴 항목 정리용(pdf_cleanup)
 # ─────────────────────────────────────────
 
 def _user_name() -> str:
@@ -549,59 +647,167 @@ def job_names(hwp_exe, user: str):
     return [f"{os.path.basename(p)}:{user}" for p in programs], programs
 
 
-def _set_job(names, out: str, settings=None):
-    keys, values = names
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, JOB_KEY) as k:
-        for n in keys:
-            with winreg.CreateKey(k, n) as s:
-                winreg.SetValueEx(s, "OutFile", 0, winreg.REG_SZ, out)
-                winreg.SetValueEx(s, "ViewPrintOutput", 0, winreg.REG_DWORD, 0)
-                winreg.SetValueEx(s, "AddDocInfo", 0, winreg.REG_DWORD, 1)
-                if settings:
-                    winreg.SetValueEx(s, "JobOptions", 0, winreg.REG_SZ, settings)
-        for n in values:
-            winreg.SetValueEx(k, n, 0, winreg.REG_SZ, out)
+# ─────────────────────────────────────────
+# PostScript → PDF (Acrobat Distiller COM)
+# ─────────────────────────────────────────
+
+def _short_path(path: str) -> str:
+    """ASCII가 아닌 경로는 8.3 짧은 이름으로(있으면) — 한글·Distiller가 받는 경로를 안전하게."""
+    if path.isascii():
+        return path
+    buf = ctypes.create_unicode_buffer(1024)
+    n = ctypes.windll.kernel32.GetShortPathNameW(path, buf, len(buf))
+    return buf.value if 0 < n < len(buf) else path
 
 
-def _job_taken(names) -> bool:
-    """Acrobat이 경로를 가져갔다: 항목 하나가 사라졌다."""
-    keys, values = names
+def make_work_dir(cancel_file: str) -> str:
+    """PS·임시 PDF를 둘 폴더: 서버가 준 작업 폴더(취소 표시 파일이 있는 곳) 안, 없으면 새 임시 폴더."""
+    import tempfile
+    base = os.path.dirname(cancel_file) if cancel_file else ""
+    if base and os.path.isdir(base):
+        path = os.path.join(base, "ps")
+        os.makedirs(path, exist_ok=True)
+    else:
+        path = tempfile.mkdtemp(prefix="ksw-pdf-")
+    return _short_path(path)
+
+
+def _remove(path: str):
     try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, JOB_KEY) as k:
-            for n in keys:
-                try:
-                    with winreg.OpenKey(k, n) as s:
-                        winreg.QueryValueEx(s, "OutFile")
-                except OSError:
-                    return True
-            for n in values:
-                try:
-                    winreg.QueryValueEx(k, n)
-                except OSError:
-                    return True
-    except OSError:
-        return True
-    return False
-
-
-def _clear_job(names):
-    """Acrobat이 쓰지 않은 항목을 지운다 — 남겨 두면 사용자의 다음 인쇄가 이 PDF로 간다."""
-    keys, values = names
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, JOB_KEY, 0,
-                            winreg.KEY_SET_VALUE | winreg.KEY_ENUMERATE_SUB_KEYS) as k:
-            for n in keys:
-                try:
-                    winreg.DeleteKey(k, n)
-                except OSError:
-                    pass
-            for n in values:
-                try:
-                    winreg.DeleteValue(k, n)
-                except OSError:
-                    pass
+        os.remove(path)
     except OSError:
         pass
+
+
+def distiller_error(log_path: str) -> str:
+    """Distiller .log의 첫 오류 줄(없으면 "")."""
+    try:
+        with open(log_path, "rb") as f:
+            text = f.read(64 * 1024).decode("cp949", "replace")
+    except OSError:
+        return ""
+    for line in text.splitlines():
+        line = line.strip()
+        if line and ("Error" in line or "error" in line or "오류" in line) and "ProductName" not in line:
+            return line[:200]
+    return ""
+
+
+def place_pdf(tmp: str, target: str, taken: set) -> str:
+    """다 만든 임시 PDF를 원본 옆 target으로 옮긴다 — 그사이 같은 이름이 생겼으면 덮어쓰지 않고 다음 이름.
+    다른 드라이브면 같은 폴더에 숨은 이름으로 복사한 뒤 이름을 바꿔, 반쯤 복사된 PDF가 보이지 않게 한다.
+    옮긴 경로를 돌려준다."""
+    import shutil
+    folder = os.path.dirname(target)
+    same_drive = os.path.splitdrive(os.path.abspath(tmp))[0].lower() == os.path.splitdrive(folder)[0].lower()
+    part = None
+    if not same_drive:
+        part = os.path.join(folder, f".~{os.getpid()}-{os.path.basename(tmp)}.part")
+        shutil.copyfile(tmp, part)
+    src = part or tmp
+    try:
+        for _ in range(100):
+            try:
+                os.rename(src, target)               # 있으면 실패(덮어쓰지 않음)
+                break
+            except FileExistsError:
+                target = pdf_path(os.path.splitext(target)[0] + ".hwp", taken)
+        else:
+            raise PdfError("PDF 이름을 정하지 못했습니다")
+    finally:
+        if part:
+            _remove(part)
+    if part:
+        _remove(tmp)
+    return target
+
+
+class _Distiller(threading.Thread):
+    """인쇄가 끝난 PS를 차례로 PDF로 — 다음 문서를 인쇄하는 동안 함께 돈다.
+
+    예전에는 한글이 Adobe PDF 프린터의 포트로 인쇄하고 PDF 경로를 Acrobat의 PrinterJobControl 레지스트리에
+    `splwow64.exe:<사용자>`로 넣었다. 32비트 한글의 인쇄는 모두 splwow64.exe를 거치므로, 변환하는 동안
+    사용자가 직접 한글에서 Adobe PDF로 인쇄하면 그 작업이 우리 경로를 가져가 PDF가 서로 바뀌었다
+    (2026-12-10 실제로 일어남 — 항목은 한글이 쪽을 보내는 내내, 긴 문서는 수십 초 남아 있다).
+    이제 한글은 파일로 인쇄하고(PS, 같은 드라이버·같은 DEVMODE) Distiller COM(PdfDistiller.FileToPDF)이
+    joboptions와 함께 변환한다 — 레지스트리를 쓰지 않아 사용자의 인쇄와 섞일 수 없다. 실측(한글 2010,
+    A4 86쪽 · 표지 · 195×263 112쪽): 예전 방식의 PDF와 쪽 크기·회전·글꼴·문서 정보가 같고 모든 쪽의
+    렌더링이 픽셀 단위로 같다. PS는 큼(A4 86쪽 45MB) — 변환 즉시 지운다."""
+
+    def __init__(self, batch):
+        super().__init__(daemon=True)
+        self.batch = batch
+        self.queue = deque()
+        self.current = None
+        self.stopping = False
+
+    def add(self, r):                              # batch.cv를 쥔 채로
+        self.queue.append(r)
+        self.batch.cv.notify_all()
+
+    def stop(self):                                # batch.cv를 쥔 채로
+        self.stopping = True
+        self.batch.cv.notify_all()
+
+    def run(self):
+        import pythoncom
+        import win32com.client.dynamic
+        pythoncom.CoInitialize()
+        dist = None
+        b = self.batch
+        try:
+            while True:
+                with b.cv:
+                    while not self.queue and not self.stopping:
+                        b.cv.wait(POLL)
+                    if not self.queue:
+                        return
+                    r = self.queue.popleft()
+                    if r.done:
+                        self._clean(r)
+                        continue
+                    self.current = r
+                pdf = os.path.splitext(r.ps)[0] + ".pdf"
+                ok, error = False, ""
+                try:
+                    if dist is None:
+                        dist = win32com.client.dynamic.Dispatch("PdfDistiller.PdfDistiller")
+                        try:
+                            dist.bShowWindow = 0
+                        except Exception:
+                            pass
+                    ok = dist.FileToPDF(r.ps, pdf, b.settings or "") == 1 and pdf_finished(pdf)
+                except Exception as e:
+                    dist = None
+                    error = f"Acrobat Distiller를 쓸 수 없습니다 — {type(e).__name__}"
+                if not ok and not error:
+                    error = distiller_error(os.path.splitext(pdf)[0] + ".log") or "Acrobat Distiller가 PDF를 만들지 못했습니다"
+                out, wrong = None, ""
+                if ok:
+                    # 판형 확인 — 드라이버가 다른 용지로 바꾼 PDF를 성공으로 넘기지 않는다(paper_plan).
+                    # 다르면 PDF는 원본 옆에 남기되 실패로 알린다.
+                    wrong = paper_mismatch(pdf, *r.paper) if r.paper else ""
+                    try:
+                        with b.taken_lock:
+                            out = place_pdf(pdf, r.target, b.taken)
+                    except Exception as e:
+                        ok, error = False, f"PDF를 원본 옆에 저장하지 못했습니다 — {e}"
+                with b.cv:
+                    self.current = None
+                    b.distilled(r, out if ok else None, error, wrong)
+                self._clean(r)
+        finally:
+            dist = None
+            try:
+                pythoncom.CoUninitialize()
+            except Exception:
+                pass
+
+    @staticmethod
+    def _clean(r):
+        base = os.path.splitext(r.ps)[0]
+        for ext in (".ps", ".log", ".pdf"):
+            _remove(base + ext)
 
 
 # ─────────────────────────────────────────
@@ -717,16 +923,41 @@ def _delete_jobs(ids):
 
 
 def _jobs() -> dict:
-    """Adobe PDF 인쇄 작업: id → 지금까지 보낸 쪽 수."""
+    """Adobe PDF 인쇄 작업: id → (지금까지 보낸 쪽 수, 문서 이름)."""
     import win32print
     try:
         h = win32print.OpenPrinter(PRINTER)
         try:
-            return {j["JobId"]: j["TotalPages"] for j in win32print.EnumJobs(h, 0, 999, 1)}
+            return {j["JobId"]: (j["TotalPages"], j["pDocument"] or "") for j in win32print.EnumJobs(h, 0, 999, 1)}
         finally:
             win32print.ClosePrinter(h)
     except Exception:
         return {}
+
+
+def our_job(jobs: dict, before: set, src: str):
+    """jobs 가운데 우리 인쇄 작업의 id — 인쇄 차례를 잡은 뒤 새로 생긴 작업 중 이름이 문서 파일 이름인 것
+    (한글은 파일로 인쇄할 때 작업 이름을 파일 이름으로 단다 — 실측 2010 'a4.hwp'). 사용자가 그사이 직접
+    인쇄한 작업도 같은 대기열에 들어오므로 '새로 생긴 작업'만으로 정하지 않는다. 없으면 None."""
+    name = os.path.basename(src).casefold()
+    stem = os.path.splitext(name)[0]
+    mine = [j for j, (_n, doc) in jobs.items()
+            if j not in before and doc.casefold() in (name, stem)]
+    return min(mine) if mine else None
+
+
+def ps_closed(path: str) -> bool:
+    """인쇄가 PS 파일을 다 썼다: 있고, 쓰려고 연 곳이 없다(쓰기 공유를 막고 열어 봄 — 우리 작업 폴더의
+    우리 파일이라 다른 프로그램에 영향 없음)."""
+    if not os.path.isfile(path):
+        return False
+    k32 = ctypes.windll.kernel32
+    k32.CreateFileW.restype = wt.HANDLE
+    h = k32.CreateFileW(path, 0x80000000, 0x1, None, 3, 0, None)      # GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING
+    if h == wt.HANDLE(-1).value or not h:
+        return False
+    k32.CloseHandle(h)
+    return True
 
 
 # ─────────────────────────────────────────
@@ -764,7 +995,8 @@ class _Hider(threading.Thread):
     """묶음이 도는 동안 사용자 눈에 스쳐 지나갈 창을 감춘다(KS-AutoCover 2026-12-02 실측):
     우리 한글의 '인쇄 중입니다.' 창, 띄우는 동안 잠깐 뜨는 우리 한글의 본 창(launching 동안 새로 뜬
     Hwp.exe 중 이 일꾼이나 svchost(COM)가 띄운 것만 투명하게 — 사용자가 그사이 연 한글은 explorer 등이
-    띄우므로 건드리지 않고, 혹시 걸려도 settle이 돌려줌), Adobe의 'Adobe PDF 작성 중'. 다른 프로그램 창의
+    띄우므로 건드리지 않고, 혹시 걸려도 settle이 돌려줌). Adobe의 'Adobe PDF 작성 중' 창은 이제 사용자가 직접
+    인쇄할 때만 뜨므로(우리는 파일로 인쇄 → _Distiller) 숨기지 않는다. 다른 프로그램 창의
     스타일을 바꾸는 일은 그 프로그램을 기다리므로 따로 스레드에서 한다."""
 
     def __init__(self, batch):
@@ -812,8 +1044,7 @@ class _Hider(threading.Thread):
             buf = ctypes.create_unicode_buffer(128)
             u.InternalGetWindowText(hwnd, buf, 128)
             title = buf.value
-            if title.startswith(ADOBE_PROGRESS) or (
-                    title.startswith(HANGUL_PROGRESS) and pid in self.batch.pids):
+            if title.startswith(HANGUL_PROGRESS) and pid in self.batch.pids:
                 self._fade(hwnd, pid)
                 if event == EVENT_OBJECT_SHOW:
                     u.ShowWindowAsync(hwnd, 0)
@@ -878,6 +1109,14 @@ class _Abandoned(Exception):
     """감시가 이 일꾼을 포기했다(한글을 종료함)."""
 
 
+def _page_count(hwp) -> int:
+    """연 문서의 쪽 수(진행 표시용). 못 읽으면 0."""
+    try:
+        return max(0, int(hwp.PageCount))
+    except Exception:
+        return 0
+
+
 class _Worker:
     """숨긴 한글 하나 — 묶음의 파일을 하나씩 가져가 변환."""
 
@@ -888,10 +1127,10 @@ class _Worker:
         self.since = 0.0
         self.sample = None
         self.jobs_before = set()
+        self.job_id = None                  # 지금 인쇄 중인 우리 작업(our_job)
         self.pid = None
         self.current = None
         self.abandoned = False
-        self.names = job_names(None, batch.user)
         self.thread = threading.Thread(target=self.run, daemon=True)
 
     def _busy(self, launching: bool = False):
@@ -974,7 +1213,6 @@ class _Worker:
             if b.hider is not None:
                 b.hider.settle(self.pid)
             b.launch_lock.release()
-        self.names = job_names(_process_path(self.pid) if self.pid else None, b.user)
         try:
             hwp.RegisterModule("FilePathCheckDLL", SECURITY_MODULE_NAME)
         except Exception:
@@ -995,28 +1233,36 @@ class _Worker:
         act.GetDefault(ps)
         page = ps.Item("PageDef")
         page_w, page_h = int(page.Item("PaperWidth")), int(page.Item("PaperHeight"))
+        r.paper = (page_w, page_h)
+        self.batch.opened(self, r, _page_count(hwp))
 
         pr = hwp.HParameterSet.HPrint
         hwp.HAction.GetDefault("Print", pr.HSet)
         pr.PrinterName = PRINTER
-        pr.PrinterPaperWidth, pr.PrinterPaperLength = sorted((page_w, page_h))
         pr.Range = 0
         pr.NumCopy = 1
-        pr.PrintToFile = 0
+        # 파일로 인쇄(PostScript) — PDF는 _Distiller가 만든다. Adobe PDF 포트·PrinterJobControl을 거치지
+        # 않으므로 사용자가 그사이 직접 하는 Adobe PDF 인쇄와 섞이지 않는다.
+        r.ps = os.path.join(self.batch.work_dir, f"{r.index}-{r.tries}.ps")
+        _remove(r.ps)
+        pr.PrintToFile = 1
+        pr.FileName = r.ps
 
         self._idle()
         self.batch.claim_job(self, r)
         try:
             self._busy()
-            pr.PrinterPaperSize = _set_form(*form_size_um(page_w, page_h))
+            pr.PrinterPaperWidth, pr.PrinterPaperLength, pr.PrinterPaperSize = paper_plan(page_w, page_h)
             ok = hwp.HAction.Execute("Print", pr.HSet)
         finally:
             self._idle()
-            taken = self.batch.end_job(self)
+            drained = self.batch.end_job(self, r)
         if not ok:
             raise PdfError("한글에서 인쇄하지 못했습니다")
-        if not taken:
-            raise PdfError("Adobe PDF가 인쇄를 받지 않았습니다")
+        if not drained:
+            raise PdfError("인쇄 작업이 끝나지 않았습니다")
+        if not os.path.isfile(r.ps) or os.path.getsize(r.ps) == 0:
+            raise PdfError("한글이 인쇄 파일을 만들지 못했습니다")
         self.batch.printed(self, r)
         self._busy()
         hwp.Clear(1)
@@ -1057,7 +1303,8 @@ class _Worker:
 class _Batch:
     """한 번에 받은 파일들: 일꾼이 가져가는 대기열, 인쇄 차례(한 번에 하나), 감시."""
 
-    def __init__(self, results: list, engine: dict, cancel: threading.Event, cancel_file: str, settings):
+    def __init__(self, results: list, engine: dict, cancel: threading.Event, cancel_file: str, settings,
+                 work_dir: str, taken: set):
         self.results = results
         self.engine = engine
         self.total = len(results)
@@ -1075,8 +1322,11 @@ class _Batch:
         self.dist_since = time.monotonic()
         self.dist_sample = {}
         self.cancel_at = None
-        self.user = _user_name()
-        self.settings = settings
+        self.settings = settings                # .joboptions (경성인쇄용 등) — Distiller에 그대로
+        self.work_dir = work_dir                # PS·임시 PDF
+        self.taken = taken                      # 이 묶음이 고른 PDF 이름(place_pdf가 이어 씀)
+        self.taken_lock = threading.Lock()
+        self.distiller = _Distiller(self)
 
     # ── self.cv를 쥔 채로 ──
 
@@ -1089,7 +1339,39 @@ class _Batch:
             except OSError:
                 pass
         emit("file", index=r.index, src=r.src, name=os.path.basename(r.src), ok=r.out is not None,
-             out=r.out or "", size=size, error=r.error, done=self.reported, total=self.total)
+             out=r.out or "", size=size, error=r.error, pages=r.pages, done=self.reported, total=self.total)
+
+    def distilled(self, r: Result, out, error: str, wrong: str):
+        """_Distiller가 한 문서를 끝냈다(out = 원본 옆으로 옮긴 PDF, 못 만들었으면 None)."""
+        self.dist_since = time.monotonic()
+        if r.done:                              # 그사이 취소·멈춤으로 이미 알림
+            return
+        if out is None:
+            self._rejected(r, error)
+        elif wrong:
+            r.error = f"{wrong} ({os.path.basename(out)}은 쓰지 마세요)"
+            self._report(r)
+        else:
+            r.out = out
+            self._report(r)
+
+    def _progress(self):
+        """인쇄 중인 문서가 대기열로 보낸 쪽 수 — 한글의 '인쇄 중' 창 대신(그 창은 숨김). 실측: 86쪽
+        문서에서 대기열 작업의 TotalPages가 한글이 쪽을 보낼 때마다 1 → 86으로 오르고, 그 시간이
+        변환의 대부분(38초 중 36초)이며 Distiller는 그 뒤 1~2초."""
+        w = self.job_owner
+        r = w.current if w is not None and not w.abandoned else None
+        if r is None or r.done or r.printed is not None:
+            return
+        jobs = _jobs()
+        if w.job_id is None:
+            w.job_id = our_job(jobs, w.jobs_before, r.src)
+        sent = jobs[w.job_id][0] if w.job_id in jobs else 0
+        if r.pages:
+            sent = min(sent, r.pages)
+        if sent > r.sent:
+            r.sent = sent
+            emit("printing", index=r.index, page=sent, pages=r.pages)
 
     def _fail(self, r: Result, message: str):
         if not r.done:
@@ -1101,7 +1383,6 @@ class _Batch:
             raise _Abandoned
 
     def _release_job(self):
-        _clear_job(self.job_owner.names)
         self.job_owner = None
         self.cv.notify_all()
 
@@ -1115,7 +1396,10 @@ class _Batch:
         if w.pid:
             _kill(w.pid)
         if self.job_owner is w:
-            _delete_jobs(set(_jobs()) - w.jobs_before)
+            if w.job_id is None and w.current is not None:
+                w.job_id = our_job(_jobs(), w.jobs_before, w.current.src)
+            if w.job_id is not None:
+                _delete_jobs({w.job_id})            # 우리 것만 — 사용자가 직접 보낸 인쇄는 건드리지 않는다
             self._release_job()
         if w.current is not None:
             self._fail(w.current, message)
@@ -1135,7 +1419,9 @@ class _Batch:
                 continue
             ours = self.job_owner is w
             sample = _work({w.pid} | (driver if ours else set()))
-            sample["pages"] = sorted((j, n) for j, n in jobs.items() if j not in w.jobs_before) if ours else []
+            if ours and w.job_id is None and w.current is not None:
+                w.job_id = our_job(jobs, w.jobs_before, w.current.src)
+            sample["pages"] = jobs.get(w.job_id, (0, ""))[0] if ours else 0
             before = w.sample
             if before is None or sample["pages"] != before["pages"] or worked(
                     {k: v for k, v in before.items() if k != "pages"},
@@ -1153,17 +1439,17 @@ class _Batch:
                 for r in waiting:
                     self._fail(r, f"PDF 변환이 멈췄습니다 ({STALL_TIMEOUT}초 동안 진행 없음)")
 
-    def _rejected(self, r: Result):
+    def _rejected(self, r: Result, error: str):
+        """PDF를 못 만들었다 — 한 번 더 인쇄하고, 그래도 안 되면 실패."""
         if r.tries < RETRIES and not self.cancel.is_set():
             r.tries += 1
             r.printed = None
-            try:
-                os.remove(os.path.splitext(r.target)[0] + ".log")
-            except OSError:
-                pass
+            r.sent = -1
             self.queue.appendleft(r)
+            if not any(w.thread.is_alive() and not w.abandoned for w in self.workers):
+                self._start()
         else:
-            self._fail(r, "Adobe PDF 변환 오류 — .log 파일 참고")
+            self._fail(r, f"Adobe PDF 변환 오류 — {error}")
 
     # ── 일꾼이 부름 ──
 
@@ -1181,10 +1467,21 @@ class _Batch:
             self._check(worker)
             self._fail(r, message)
 
+    def opened(self, worker, r: Result, pages: int):
+        with self.cv:
+            self._check(worker)
+            r.pages = pages
+            emit("pages", index=r.index, pages=pages)
+
     def printed(self, worker, r: Result):
         with self.cv:
             self._check(worker)
             r.printed = self.dist_since = time.monotonic()
+            if r.pages and r.sent < r.pages:
+                r.sent = r.pages
+                emit("printing", index=r.index, page=r.pages, pages=r.pages)
+            emit("printed", index=r.index)
+            self.distiller.add(r)
 
     def claim_job(self, worker, r: Result):
         with self.cv:
@@ -1195,24 +1492,31 @@ class _Batch:
                 if self.job_owner is None:
                     break
                 self.cv.wait(POLL)
-            r.claimed = time.time()
             worker.jobs_before = set(_jobs())
-            _set_job(worker.names, r.target, self.settings)
+            worker.job_id = None
             self.job_owner = worker
+            r.sent = 0
+            emit("printing", index=r.index, page=0, pages=r.pages)
 
-    def end_job(self, worker) -> bool:
-        until = time.monotonic() + TAKE_GRACE
+    def end_job(self, worker, r: Result) -> bool:
+        """인쇄 호출이 돌아왔다 — PS 파일이 다 쓰일 때까지(ps_closed, 우리 대기열 작업도 끝남) 기다렸다가 인쇄
+        차례를 놓는다(다음 문서가 용지 FORM을 바꾸기 전에). 다 쓰였으면 True. 끝나지 않으면 우리 작업만
+        대기열에서 지운다."""
+        until = time.monotonic() + SPOOL_DRAIN
         while True:
             with self.cv:
                 self._check(worker)
                 if self.job_owner is not worker:
                     return True
-                if _job_taken(worker.names):
+                jobs = _jobs()
+                if worker.job_id is None:
+                    worker.job_id = our_job(jobs, worker.jobs_before, r.src)
+                queued = worker.job_id in jobs
+                if (not queued and ps_closed(r.ps)) or time.monotonic() > until:
+                    if queued:
+                        _delete_jobs({worker.job_id})
                     self._release_job()
-                    return True
-                if time.monotonic() > until:
-                    self._release_job()
-                    return False
+                    return not queued and ps_closed(r.ps)
             time.sleep(POLL)
 
     # ── 감시 (부른 스레드에서) ──
@@ -1227,9 +1531,14 @@ class _Batch:
         hider = self.hider = _Hider(self)
         hider.start()
         hider.ready.wait(2)
+        self.distiller.start()
         try:
             self._watch()
         finally:
+            with self.cv:
+                self.distiller.stop()
+            if self.distiller.current is None:
+                self.distiller.join(5)
             until = time.monotonic() + 20
             for w in self.workers:
                 if not w.abandoned:
@@ -1242,7 +1551,7 @@ class _Batch:
         with self.cv:
             for _ in range(min(WORKERS_BY_MAJOR.get(self.engine.get("major"), WORKERS), len(self.queue))):
                 self._start()
-            next_pdf = next_stall = 0.0
+            next_stall = next_progress = 0.0
             try:
                 while True:
                     now = time.monotonic()
@@ -1251,17 +1560,9 @@ class _Batch:
                     if now >= next_stall:
                         next_stall = now + STALL_POLL
                         self._check_stalls(now)
-                    if now >= next_pdf:
-                        next_pdf = now + PDF_POLL
-                        for r in self.results:
-                            if r.printed is None or r.done:
-                                continue
-                            if pdf_finished(r.target):
-                                r.out = r.target
-                                self.dist_since = now
-                                self._report(r)
-                            elif distiller_failed(r.target, r.claimed):
-                                self._rejected(r)
+                    if now >= next_progress:
+                        next_progress = now + PROGRESS_POLL
+                        self._progress()
                     live = [w for w in self.workers if not w.abandoned and w.thread.is_alive()]
                     for w in self.workers:
                         if not w.thread.is_alive() and w.current is not None:
@@ -1277,7 +1578,7 @@ class _Batch:
                                 self._abandon(w, "취소되었습니다")
                             live = []
                         if not live:
-                            # 인쇄는 끝났지만 Distiller가 아직 쓰는 중인 PDF는 마저 기다린다(취소 유예 안에서)
+                            # 인쇄는 끝났지만 Distiller가 아직 만드는 PDF는 마저 기다린다(취소 유예 안에서)
                             pending = [r for r in self.results if r.printed is not None and not r.done]
                             if not pending or now - self.cancel_at > CANCEL_GRACE:
                                 for r in pending:
@@ -1318,8 +1619,14 @@ def convert_many(files: list, engine: dict, cancel_file: str = "") -> list:
         settings = pdf_settings()
     except Exception:
         settings = None
-    batch = _Batch(results, engine, threading.Event(), cancel_file, settings)
-    batch.run()
+    work_dir = make_work_dir(cancel_file)
+    batch = _Batch(results, engine, threading.Event(), cancel_file, settings, work_dir, taken)
+    try:
+        batch.run()
+    finally:
+        if not cancel_file:                     # 스스로 만든 임시 폴더(서버 작업 폴더는 서버가 지움)
+            import shutil
+            shutil.rmtree(work_dir, ignore_errors=True)
     with batch.cv:                              # 결과 줄 없이 끝난 파일이 없게
         for r in results:
             if not r.done:
@@ -1348,6 +1655,9 @@ def run_pdf(job: dict) -> int:
         return 1
     if not has_printer():
         emit("error", error="Adobe PDF 프린터가 없습니다 (Acrobat이 설치된 PC에서만 변환할 수 있습니다)")
+        return 1
+    if not has_distiller():
+        emit("error", error="Acrobat Distiller가 없습니다 (Acrobat Pro/Standard가 설치된 PC에서만 변환할 수 있습니다)")
         return 1
     emit("engine", version=version, major=engine["major"], exe=engine["exe"], registered=engine["registered"])
     ensure_security_module()
@@ -1381,7 +1691,8 @@ def pdf_cleanup(job: dict) -> int:
     """변환 워커를 강제로 끝낸 뒤(취소가 유예 안에 안 끝남): 바꿔 둔 트루타입 옵션을 되돌리고,
     Acrobat이 가져가지 않은 PDF 경로 항목을 지운다 — 남겨 두면 사용자의 다음 인쇄가 그 PDF로 간다.
 
-    지우는 것은 _set_job이 쓰는 이름(`<프로그램>:<사용자>` 하위 키와 프로그램 전체 경로 값)뿐이고,
+    지금은 그런 항목을 쓰지 않는다(_Distiller). v1.4.1까지의 방식이 강제 종료로 남긴 것을 위해 둔다.
+    지우는 것은 그때 쓰던 이름(`<프로그램>:<사용자>` 하위 키와 프로그램 전체 경로 값)뿐이고,
     그중에서도 변환한 문서가 있던 폴더의 .pdf를 가리키는 것만이다. 같은 키에 Acrobat이 쌓아 두는
     다른 값(작업 번호 ↔ PDF 경로 기록 등)은 건드리지 않는다."""
     FontMode.recover()

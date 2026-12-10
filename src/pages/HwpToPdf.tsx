@@ -40,7 +40,13 @@ type PdfFile = ScanFile & {
   outcome?: "ok" | "fail";
   out?: string;
   note?: string;
+  pages?: number; // 한글이 연 문서의 쪽 수
+  sent?: number; // 인쇄 대기열로 보낸 쪽 수
+  stage?: "printing" | "pdf"; // 인쇄 중 / 인쇄가 끝나 Adobe가 PDF를 만드는 중
 };
+
+/** 지금 인쇄 중인 문서(한 번에 하나만 인쇄한다) — 예전 한글 '인쇄 중' 창이 보여 주던 쪽 진행. */
+type Live = { index: number; name: string; page: number; pages: number; phase: "print" | "pdf" };
 
 type Version = { id: "2010" | "2007" | "2022"; major: number; installed: boolean; exe: string; registered: boolean };
 type Status = "idle" | "scanning" | "ready" | "converting" | "done" | "error";
@@ -80,6 +86,17 @@ const collator = new Intl.Collator("ko", { numeric: true, sensitivity: "base" })
 const keyOf = (p: string) => p.toLowerCase();
 const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() || p;
 
+/** 지난 변환의 결과·진행 표시를 지운 파일 */
+const clearRun = (f: PdfFile): PdfFile => ({
+  ...f,
+  outcome: undefined,
+  out: undefined,
+  note: undefined,
+  pages: undefined,
+  sent: undefined,
+  stage: undefined,
+});
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -94,7 +111,11 @@ export default function HwpToPdf() {
   const [printer, setPrinter] = useState(true);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [progress, setProgress] = useState({ done: 0, total: 0 });
-  const [summary, setSummary] = useState<{ made: number; failed: number; cancelled: number } | null>(null);
+  const [live, setLive] = useState<Live | null>(null);
+  const [runOrder, setRunOrder] = useState<string[]>([]);
+  const [summary, setSummary] = useState<{ made: number; failed: number; cancelled: number; pages: number } | null>(
+    null
+  );
   const [outputDir, setOutputDir] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [cancelling, setCancelling] = useState(false);
@@ -218,13 +239,16 @@ export default function HwpToPdf() {
       setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, ...fields } : f)));
     };
 
-    setFiles((prev) => prev.map((f) => ({ ...f, outcome: undefined, out: undefined, note: undefined })));
+    const names = selected.map((f) => f.name);
+    setFiles((prev) => prev.map(clearRun));
     setStatus("converting");
     setCancelling(false);
     setSummary(null);
     setOutputDir("");
     setErrorMessage("");
     setProgress({ done: 0, total: selected.length });
+    setLive(null);
+    setRunOrder(order);
     const fontLabel = FONT_OPTIONS.find((o) => o.id === options.font)?.label;
     addLogs(log("시작", `문서 ${selected.length}개 · 한글 ${options.version} · 트루타입 글꼴 ${fontLabel}`));
 
@@ -246,6 +270,7 @@ export default function HwpToPdf() {
       let sawError = false;
       let made = 0;
       let failed = 0;
+      let madePages = 0;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -277,27 +302,46 @@ export default function HwpToPdf() {
                 );
               }
               break;
-            case "file":
+            case "pages":
+              patch(data.index, { pages: data.pages || undefined });
+              break;
+            case "printing": {
+              const pages = data.pages || 0;
+              patch(data.index, { stage: "printing", sent: data.page, ...(pages ? { pages } : {}) });
+              setLive({ index: data.index, name: names[data.index] ?? "", page: data.page, pages, phase: "print" });
+              break;
+            }
+            case "printed":
+              patch(data.index, { stage: "pdf" });
+              setLive((l) => (l && l.index === data.index ? { ...l, page: l.pages || l.page, phase: "pdf" } : l));
+              break;
+            case "file": {
               setProgress({ done: data.done, total: data.total });
+              setLive((l) => (l && l.index === data.index ? null : l));
+              const pages = data.pages ? ` · ${data.pages}쪽` : "";
               if (data.ok) {
                 made += 1;
-                patch(data.index, { outcome: "ok", out: data.out });
-                addLogs(log("변환", `${baseName(data.out)} · ${formatBytes(data.size || 0)}`, "success", { detail: true }));
+                madePages += data.pages || 0;
+                patch(data.index, { outcome: "ok", out: data.out, stage: undefined });
+                addLogs(
+                  log("변환", `${baseName(data.out)}${pages} · ${formatBytes(data.size || 0)}`, "success", { detail: true })
+                );
               } else if (data.error === CANCELLED) {
-                patch(data.index, { note: data.error }); // 취소는 실패로 치지 않는다
+                patch(data.index, { note: data.error, stage: undefined }); // 취소는 실패로 치지 않는다
               } else {
                 failed += 1;
-                patch(data.index, { outcome: "fail", note: data.error });
+                patch(data.index, { outcome: "fail", note: data.error, stage: undefined });
                 addLogs(log("실패", `${data.name}: ${data.error}`, "fail"));
               }
               break;
+            }
             case "warn":
               addLogs(log("주의", data.message, "warn"));
               break;
             case "done": {
               const skipped = data.cancelled ? data.total - data.made - failed : 0;
-              setSummary({ made: data.made, failed, cancelled: skipped });
-              const bits = [`PDF ${data.made}개 만듦`];
+              setSummary({ made: data.made, failed, cancelled: skipped, pages: madePages });
+              const bits = [madePages ? `PDF ${data.made}개 만듦 (${madePages}쪽)` : `PDF ${data.made}개 만듦`];
               if (failed) bits.push(`실패 ${failed}`);
               if (skipped) bits.push(`취소 ${skipped}`);
               addLogs(log(data.cancelled ? "취소" : "완료", bits.join(" · "), data.cancelled || failed ? "warn" : "success"));
@@ -326,6 +370,8 @@ export default function HwpToPdf() {
     }
     setOutputDir(dir);
     setCancelling(false);
+    setLive(null);
+    setFiles((prev) => prev.map((f) => (f.stage ? { ...f, stage: undefined } : f)));
     if (finalStatus === "error") setErrorMessage("PDF를 만들지 못했습니다 — 로그를 확인하세요.");
     setStatus(finalStatus);
   };
@@ -373,7 +419,7 @@ export default function HwpToPdf() {
   };
 
   const resetResult = () => {
-    setFiles((prev) => prev.map((f) => ({ ...f, outcome: undefined, out: undefined, note: undefined })));
+    setFiles((prev) => prev.map(clearRun));
     setLogs([]);
     setSummary(null);
     setOutputDir("");
@@ -384,7 +430,21 @@ export default function HwpToPdf() {
 
   /* ── 렌더링 ── */
 
-  const pct = progress.total ? Math.round((progress.done / progress.total) * 100) : 0;
+  // 지금 문서: 보낸 쪽 / 전체 쪽. 전체: 모든 문서의 쪽 수를 알면 쪽 기준, 아니면 문서 기준(지금 문서는 쪽 비율만큼)
+  const livePct = live ? (live.phase === "pdf" ? 100 : live.pages ? Math.floor((live.page / live.pages) * 100) : 0) : 0;
+  const runFiles = runOrder.map((id) => files.find((f) => f.id === id)).filter(Boolean) as PdfFile[];
+  const settled = (f: PdfFile) => !!f.outcome || !!f.note || f.stage === "pdf";
+  const allPagesKnown = runFiles.length > 0 && runFiles.every((f) => (f.pages ?? 0) > 0);
+  const totalPages = allPagesKnown ? runFiles.reduce((s, f) => s + (f.pages ?? 0), 0) : 0;
+  const donePages = allPagesKnown
+    ? runFiles.reduce((s, f) => s + (settled(f) ? f.pages ?? 0 : Math.min(f.sent ?? 0, f.pages ?? 0)), 0)
+    : 0;
+  const docFraction =
+    progress.total > 0
+      ? Math.min(1, (progress.done + (live && live.phase === "print" && live.pages ? live.page / live.pages : 0)) / progress.total)
+      : 0;
+  const pct = allPagesKnown && totalPages ? Math.floor((donePages / totalPages) * 100) : Math.floor(docFraction * 100);
+  const currentDoc = Math.min(progress.total, progress.done + 1);
   const blocked = !printer
     ? "Adobe PDF 프린터가 없어 변환할 수 없습니다"
     : versions && !engineOk
@@ -545,6 +605,15 @@ export default function HwpToPdf() {
                       )}
                       {f.outcome === "fail" && <span className={`${CHIP_BASE} bg-red-500/30 ring-red-400/40`}>실패</span>}
                       <span className="ml-auto flex items-center gap-1 shrink-0">
+                        {f.stage === "printing" && (
+                          <span className="text-[13px] text-amber-300 tabular-nums">
+                            {f.pages ? `${f.sent ?? 0}/${f.pages}쪽` : `${f.sent ?? 0}쪽`}
+                          </span>
+                        )}
+                        {f.stage === "pdf" && <span className="text-[13px] text-amber-300">PDF 만드는 중</span>}
+                        {!f.stage && f.pages ? (
+                          <span className="text-[13px] text-slate-500 tabular-nums">{f.pages.toLocaleString()}쪽</span>
+                        ) : null}
                         {f.outcome === "ok" && (
                           <span className={`${CHIP_BASE} bg-rose-400/20 ring-rose-400/30`} title={f.out}>
                             PDF
@@ -587,18 +656,57 @@ export default function HwpToPdf() {
           <div className="shrink-0 mb-2 flex items-center justify-center min-h-[40px]">
             {status === "converting" && (
               <div className="w-full flex items-center gap-3">
-                <div className="flex-1">
-                  <div className="flex justify-between text-[13px] mb-1">
-                    <span className="text-amber-400 animate-pulse">
-                      {cancelling ? "취소하는 중… (인쇄 중인 문서는 마무리)" : "PDF로 인쇄하는 중…"}
+                <div className="flex-1 min-w-0">
+                  {/* 지금 문서 — 예전 한글 '인쇄 중' 창처럼 쪽 단위 */}
+                  <div className="flex justify-between items-baseline gap-3 text-[13px] mb-1">
+                    <span className="min-w-0 truncate text-amber-400">
+                      {cancelling
+                        ? "취소하는 중… (인쇄 중인 문서는 마무리)"
+                        : live
+                          ? `${live.phase === "pdf" ? "PDF 만드는 중" : "인쇄 중"} · ${live.name}`
+                          : "문서를 여는 중…"}
                     </span>
-                    <span className="text-slate-400 tabular-nums">
-                      {progress.done} / {progress.total}
+                    {progress.total > 1 && (
+                      <span className="shrink-0 text-slate-400 tabular-nums">
+                        문서 {currentDoc} / {progress.total}
+                      </span>
+                    )}
+                  </div>
+                  <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full bg-amber-400 transition-all duration-200"
+                      style={{ width: `${progress.total > 1 ? livePct : pct}%` }}
+                    />
+                  </div>
+                  <div className="flex justify-between items-baseline gap-3 mt-1 tabular-nums">
+                    <span className="text-[15px] font-semibold text-slate-100">
+                      {live
+                        ? live.pages
+                          ? `${live.page.toLocaleString()} / ${live.pages.toLocaleString()}쪽`
+                          : `${live.page.toLocaleString()}쪽 보냄`
+                        : "–"}
+                      {live && live.pages > 0 && live.phase === "print" && (
+                        <span className="ml-2 text-[13px] font-medium text-slate-400">
+                          남은 {(live.pages - live.page).toLocaleString()}쪽
+                        </span>
+                      )}
                     </span>
+                    <span className="text-[15px] font-bold text-amber-300">{progress.total > 1 ? livePct : pct}%</span>
                   </div>
-                  <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
-                    <div className="h-full bg-amber-400 transition-all duration-300" style={{ width: `${pct}%` }} />
-                  </div>
+                  {/* 여러 문서면 전체도 */}
+                  {progress.total > 1 && (
+                    <div className="mt-1.5 flex items-center gap-2 text-[13px] tabular-nums text-slate-400">
+                      <span className="shrink-0">전체</span>
+                      <div className="flex-1 h-1 rounded-full bg-white/10 overflow-hidden">
+                        <div className="h-full bg-rose-400/80 transition-all duration-300" style={{ width: `${pct}%` }} />
+                      </div>
+                      <span className="shrink-0">
+                        {allPagesKnown
+                          ? `${donePages.toLocaleString()} / ${totalPages.toLocaleString()}쪽 · 남은 ${(totalPages - donePages).toLocaleString()}쪽 · ${pct}%`
+                          : `${pct}%`}
+                      </span>
+                    </div>
+                  )}
                 </div>
                 <button
                   onClick={cancelConvert}
@@ -618,7 +726,7 @@ export default function HwpToPdf() {
                   {summary.cancelled ? "PDF 변환 중단" : "PDF 변환 완료"}
                 </span>
                 <span className="bg-rose-500/10 text-rose-200 px-2.5 py-1 rounded-lg text-sm font-semibold">
-                  PDF {summary.made}개
+                  PDF {summary.made}개{summary.pages > 0 && ` · ${summary.pages.toLocaleString()}쪽`}
                 </span>
                 {summary.failed > 0 && (
                   <span className="bg-red-500/15 text-red-300 ring-1 ring-red-400/30 px-2.5 py-1 rounded-lg text-sm font-semibold">

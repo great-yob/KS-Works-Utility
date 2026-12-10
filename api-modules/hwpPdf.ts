@@ -102,7 +102,7 @@ export const hwpPdfModule: ApiModule = {
     /**
      * POST /api/hwp-pdf/run
      * Body: { files: string[], version: "2010"|"2007"|"2022", font: "auto"|"outline" }
-     * 응답: NDJSON — 워커 이벤트(engine, fontMode, hwpPid, file, warn, error, done)를 그대로 흘리고
+     * 응답: NDJSON — 워커 이벤트(engine, fontMode, hwpPid, pages, printing, printed, file, warn, error, done)를 그대로 흘리고
      *       마지막에 { event: "complete", outputDir, code, cancelled }
      */
     app.post("/api/hwp-pdf/run", (req, res) => {
