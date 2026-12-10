@@ -12,6 +12,9 @@ KS-AutoCover의 topdf.py(완성 표지 → PDF, 2026-11-30 ~ 12-02 한글 2010 +
      설정이 가리키는 .joboptions(경성인쇄용 등)로 PDF를 만듭니다(_Distiller — 다음 문서를 인쇄하는 동안
      함께). v1.4.1까지는 Adobe PDF 포트로 인쇄하고 PDF 경로를 PrinterJobControl 레지스트리에 넣었는데,
      그사이 사용자가 직접 한 Adobe PDF 인쇄가 그 경로를 가져가는 일이 실제로 있었다(_Distiller 참고).
+  3-1. 한글 2010이면 1차 PDF에서 **찢어진 그림**(2010이 큰 그림을 약 3 MiB씩 띠로 나눠 보내고, Distiller가
+     그 띠를 다시 붙이지 못한 것)만 PS에서 한 장으로 합쳐 다시 변환합니다(ps_stitch, _Distiller._stitch).
+     찢어지지 않은 그림은 건드리지 않고, 합친 PDF가 확인을 통과하지 못하면 1차 PDF를 그대로 씁니다.
   4. 같은 이름 PDF는 덮어쓰지 않고 `이름 (1).pdf`, `이름 (2).pdf` …
   진행: 문서를 열면 쪽 수(pages), 인쇄하는 동안 대기열로 보낸 쪽 수(printing), 인쇄가 끝나면 printed.
 여러 파일은 한글을 최대 WORKERS개(2022는 하나 — WORKERS_BY_MAJOR) 띄워 함께 열되 **인쇄는 한 번에 하나**(겹치면 30개에 1개꼴로 PostScript가
@@ -36,7 +39,7 @@ KS-AutoCover의 topdf.py(완성 표지 → PDF, 2026-11-30 ~ 12-02 한글 2010 +
 명령:
   hwp_worker.exe --pdf-info <job.json>   {}                                         → pdfInfo
   hwp_worker.exe --pdf      <job.json>   {"files", "version", "font", "cancelFile"}
-                                         → engine/fontMode/pages/printing/printed/file/done
+                                         → engine/fontMode/pages/printing/printed/stitch/file/done
   hwp_worker.exe --pdf-cleanup <job.json> {"files"}  강제 종료 뒤 정리(트루타입 옵션 되돌림 + 예전 방식의 경로 항목) → cleanup
 """
 
@@ -68,6 +71,10 @@ RETRIES = 1                             # Distiller가 PDF를 못 만든 문서�
 
 # 고를 수 있는 한글 (id → 실행 파일 주 버전). 순서 = 화면 순서.
 VERSIONS = (("2010", 8), ("2007", 7), ("2022", 12))
+
+# 그림 조각 합치기(ps_stitch) — 큰 그림을 띠로 나눠 인쇄하는 것은 2010뿐(2007·2022는 한 번에 보냄, 실측)
+STITCH_MAJOR = 8
+STITCH_SUFFIX = "-stitch"               # 작업 폴더의 합친 PS·PDF 이름 꼬리
 
 # 멈춤 = STALL_TIMEOUT 동안 진척이 전혀 없음(파일당 제한 시간이 아님 — 그림 많은 문서는 몇 분씩 인쇄한다).
 STALL_TIMEOUT = 60                      # 초
@@ -783,6 +790,8 @@ class _Distiller(threading.Thread):
                 if not ok and not error:
                     error = distiller_error(os.path.splitext(pdf)[0] + ".log") or "Acrobat Distiller가 PDF를 만들지 못했습니다"
                 out, wrong = None, ""
+                if ok and b.engine.get("major") == STITCH_MAJOR:
+                    pdf = self._stitch(dist, r, pdf)
                 if ok:
                     # 판형 확인 — 드라이버가 다른 용지로 바꾼 PDF를 성공으로 넘기지 않는다(paper_plan).
                     # 다르면 PDF는 원본 옆에 남기되 실패로 알린다.
@@ -803,11 +812,47 @@ class _Distiller(threading.Thread):
             except Exception:
                 pass
 
+    def _stitch(self, dist, r, pdf: str) -> str:
+        """한글 2010이 띠로 나눠 PDF에서 찢어진 그림만 PS에서 한 장으로 합쳐 다시 변환한다(ps_stitch).
+        찢어진 그림이 없으면 아무것도 하지 않는다. 합친 PDF가 확인을 통과하면 그것을, 아니면(또는 어떤
+        오류든) 1차 PDF를 그대로 돌려준다 — 합치기 전과 같은 결과."""
+        b = self.batch
+        base = os.path.splitext(r.ps)[0]
+        out_ps, out_pdf = base + STITCH_SUFFIX + ".ps", base + STITCH_SUFFIX + ".pdf"
+
+        def beat():                                 # 합치는 동안 Distiller 멈춤 감시가 걸리지 않게
+            b.dist_since = time.monotonic()
+
+        try:
+            import ps_stitch
+            merged = ps_stitch.stitch(r.ps, pdf, out_ps, beat)
+        except Exception as e:
+            emit("stitch", index=r.index, ok=False, groups=0, pieces=0,
+                 message=f"찢어진 그림을 찾지 못했습니다 — {type(e).__name__}: {e}")
+            return pdf
+        if not merged:
+            return pdf
+        groups, pieces = len(merged), sum(t["pieces"] for t in merged)
+        pages = sorted({t["page"] + 1 for t in merged})
+        reason = ""
+        try:
+            beat()
+            if not (dist.FileToPDF(out_ps, out_pdf, b.settings or "") == 1 and pdf_finished(out_pdf)):
+                reason = distiller_error(base + STITCH_SUFFIX + ".log") or "Acrobat Distiller가 PDF를 만들지 못했습니다"
+            else:
+                beat()
+                reason = ps_stitch.verify(pdf, out_pdf, merged)
+        except Exception as e:
+            reason = f"{type(e).__name__}: {e}"
+        emit("stitch", index=r.index, ok=not reason, groups=groups, pieces=pieces, pages=pages, message=reason)
+        return pdf if reason else out_pdf
+
     @staticmethod
     def _clean(r):
         base = os.path.splitext(r.ps)[0]
-        for ext in (".ps", ".log", ".pdf"):
-            _remove(base + ext)
+        for b in (base, base + STITCH_SUFFIX):
+            for ext in (".ps", ".log", ".pdf"):
+                _remove(b + ext)
 
 
 # ─────────────────────────────────────────

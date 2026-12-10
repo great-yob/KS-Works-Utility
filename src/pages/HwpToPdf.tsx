@@ -335,6 +335,17 @@ export default function HwpToPdf() {
               }
               break;
             }
+            case "stitch": {
+              // 한글 2010이 띠로 나눠 인쇄해 찢어진 그림 → PostScript에서 한 장으로 합침(ps_stitch)
+              const name = names[data.index] ?? "";
+              const where = Array.isArray(data.pages) && data.pages.length ? ` · ${data.pages.join(", ")}쪽` : "";
+              if (data.ok) {
+                addLogs(log("조각", `${name}: 찢어진 그림 ${data.groups}개를 한 장으로 합침 (조각 ${data.pieces}개)${where}`, "success"));
+              } else {
+                addLogs(log("조각", `${name}: 찢어진 그림을 합치지 못해 그대로 둠${where} — ${data.message}`, "warn"));
+              }
+              break;
+            }
             case "warn":
               addLogs(log("주의", data.message, "warn"));
               break;

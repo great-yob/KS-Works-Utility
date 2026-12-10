@@ -22,6 +22,8 @@ REM hwp_link(연결 그림으로 꺼내기)는 가드된 import — 빠지면 --
 REM hwp_cellfill(셀 배경그림 꺼내기)도 가드된 import — 빠지면 --cell-fill이 오류 줄만 남긴다.
 REM hwp_cover(표지 제작)·hwp_topdf(PDF 변환)는 --cover-*/--pdf* 명령에서만 지연 import된다.
 REM win32clipboard·win32con(표지를 클립보드에 올림)과 win32print·win32gui(Adobe PDF 프린터·용지)도 그 안에서만 쓴다.
+REM ps_stitch·pypdfium2(PDF 변환 — 한글 2010의 찢어진 그림 합치기, PDF 판독)도 함수 안에서만 import한다.
+REM   pypdfium2 5.15.2 필요: python -m pip install pypdfium2==5.15.2 (pdfium.dll은 PyInstaller 훅이 챙김)
 pyinstaller --onefile --name hwp_worker --distpath dist ^
     --hidden-import pythoncom ^
     --hidden-import pywintypes ^
@@ -43,6 +45,9 @@ pyinstaller --onefile --name hwp_worker --distpath dist ^
     --hidden-import win32con ^
     --hidden-import win32print ^
     --hidden-import win32gui ^
+    --hidden-import ps_stitch ^
+    --hidden-import pypdfium2 ^
+    --hidden-import pypdfium2_raw ^
     hwp_worker.py
 
 if errorlevel 1 (
