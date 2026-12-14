@@ -166,12 +166,12 @@ function ExtraToggle(props: {
       className={`w-full px-3 py-2.5 rounded-xl border transition-all flex items-center gap-2.5 text-left no-drag disabled:opacity-50 ${
         checked
           ? "bg-teal-500/20 border-teal-400/30 text-teal-400 font-semibold shadow-md shadow-teal-500/15"
-          : "bg-white/5 border-transparent hover:bg-white/10 text-slate-300 font-medium"
+          : "bg-fill border-transparent hover:bg-fill-strong text-slate-300 font-medium"
       }`}
     >
       <span
         className={`w-5 h-5 shrink-0 rounded-md border-2 flex items-center justify-center ${
-          checked ? "bg-teal-400 border-teal-400" : "border-white/25"
+          checked ? "bg-teal-400 border-teal-400" : "border-ink/25"
         }`}
       >
         {checked && <Check className="w-4 h-4 text-slate-900" strokeWidth={3} />}
@@ -602,7 +602,7 @@ export default function HwpImageConverter() {
   return (
     <div className="grid grid-cols-[3fr_7fr] gap-4 flex-1 min-h-0 relative z-10">
       {/* ===== 옵션 ===== */}
-      <section className="bg-black/20 border border-white/5 rounded-2xl p-4 flex flex-col min-h-0">
+      <section className="bg-well border border-line rounded-2xl p-4 flex flex-col min-h-0">
         <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-3 flex items-center gap-2 shrink-0">
           <Sliders className="w-[18px] h-[18px] text-teal-400" /> 옵션
           <ResetButton onClick={resetOptions} disabled={busy} title="옵션 초기화" />
@@ -618,7 +618,7 @@ export default function HwpImageConverter() {
                 className={`px-3 py-2.5 rounded-xl border transition-all text-left no-drag disabled:opacity-50 ${
                   optionId === opt.id
                     ? "bg-teal-500/20 border-teal-400/30 text-teal-400 font-semibold shadow-md shadow-teal-500/15"
-                    : "bg-white/5 border-transparent hover:bg-white/10 text-slate-300 font-medium"
+                    : "bg-fill border-transparent hover:bg-fill-strong text-slate-300 font-medium"
                 }`}
               >
                 <span className="block text-base">{opt.label}</span>
@@ -661,7 +661,7 @@ export default function HwpImageConverter() {
       {/* ===== Right: 파일(2) / 결과(3) ===== */}
       <div className="grid grid-rows-[minmax(0,2fr)_minmax(0,5fr)] gap-4 min-h-0">
         {/* ----- 파일 ----- */}
-        <section className="bg-white/[0.03] border border-white/5 rounded-2xl p-4 flex flex-col min-h-0">
+        <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
           <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
             <UploadCloud className="w-[18px] h-[18px] text-teal-400" /> HWP / HWPX 파일
             <ResetButton onClick={resetFiles} disabled={busy} title="파일 초기화" />
@@ -678,7 +678,7 @@ export default function HwpImageConverter() {
                 className={`flex-1 min-h-[70px] border-2 border-dashed rounded-2xl flex flex-col items-center justify-center text-center px-3 transition-all cursor-pointer no-drag ${
                   dragActive
                     ? "border-teal-400 bg-teal-500/10"
-                    : "border-white/10 hover:border-white/20 hover:bg-white/[0.03]"
+                    : "border-line-strong hover:border-ink/20 hover:bg-ink/[0.03]"
                 }`}
               >
                 <input
@@ -690,7 +690,7 @@ export default function HwpImageConverter() {
                   className="hidden"
                 />
                 <UploadCloud className="w-7 h-7 text-teal-400 mb-1.5" />
-                <p className="text-white text-sm font-medium">HWP/HWPX 파일 첨부</p>
+                <p className="text-ink text-sm font-medium">HWP/HWPX 파일 첨부</p>
                 <p className="text-slate-500 text-[13px] mt-0.5">한글 2010(.hwp) · 한글 2022(.hwpx)</p>
               </div>
             ) : (
@@ -763,7 +763,7 @@ export default function HwpImageConverter() {
         </section>
 
         {/* ----- 진행 및 결과 ----- */}
-        <section className="bg-white/[0.03] border border-white/5 rounded-2xl p-4 flex flex-col min-h-0">
+        <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
           <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
             <Terminal className="w-[18px] h-[18px] text-teal-400" /> 진행 및 결과
             <ResetButton onClick={resetResult} disabled={busy} title="결과 초기화" />
@@ -775,7 +775,7 @@ export default function HwpImageConverter() {
               <div className="flex items-center gap-4">
                 <div className="relative w-20 h-20">
                   <svg className="w-full h-full transform -rotate-90">
-                    <circle cx="40" cy="40" r={R} className="stroke-white/10" strokeWidth="6" fill="transparent" />
+                    <circle cx="40" cy="40" r={R} className="stroke-ink/10" strokeWidth="6" fill="transparent" />
                     <circle
                       cx="40"
                       cy="40"

@@ -3,7 +3,10 @@ import { X, Minus } from "lucide-react";
 import { modules } from "./modules/registry";
 import type { AccentColor } from "./modules/types";
 import { useUpdate, UpdateModal, UpdatePill } from "./components/UpdateNotice";
+import ThemeToggle from "./components/ThemeToggle";
+import { useTheme } from "./theme";
 import logo from "./assets/logo.png";
+import logoLight from "./assets/logo-light.png"; // "KS Works" 글자만 진하게(라이트 바탕용)
 
 // Routes derived from the registry. useRoutes (vs <Routes>) is the idiomatic way
 // to drive routing from a data array and avoids per-<Route> key typing issues.
@@ -39,24 +42,25 @@ const ACCENT_ACTIVE: Record<AccentColor, string> = {
   rose: "bg-rose-500/10 text-rose-400 font-bold border border-rose-500/20 shadow-[0_0_15px_rgba(244,63,94,0.15)]",
 };
 
-const INACTIVE = "text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]";
+const INACTIVE = "text-slate-400 hover:text-slate-200 hover:bg-ink/[0.04]";
 
 export default function App() {
   const update = useUpdate();
+  const theme = useTheme();
   return (
     <BrowserRouter>
-      <div className="h-screen bg-[#13161d] text-slate-200 font-sans selection:bg-blue-500/30 overflow-hidden flex flex-row rounded-2xl brightness-125">
-        {/* Dynamic Background */}
-        <div className="fixed inset-0 pointer-events-none">
+      <div className="h-screen bg-app text-slate-200 font-sans selection:bg-blue-500/30 overflow-hidden flex flex-row dark:brightness-125">
+        {/* Dynamic Background — 라이트는 KS-Proof Reader처럼 번짐 없이 */}
+        <div className="fixed inset-0 pointer-events-none light:hidden">
           <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] rounded-full bg-blue-600/10 blur-[120px]" />
           <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] rounded-full bg-indigo-600/10 blur-[120px]" />
         </div>
 
         {/* Sidebar (LNB) */}
-        <div className="w-52 bg-white/[0.02] border-r border-white/5 backdrop-blur-3xl flex flex-col pt-8 pb-4 relative z-50">
+        <div className="w-52 bg-sidebar border-r border-line backdrop-blur-3xl flex flex-col pt-8 pb-4 relative z-50">
           <div className="px-4 mb-8 draggable">
             <img
-              src={logo}
+              src={theme === "light" ? logoLight : logo}
               alt="utility"
               draggable={false}
               className="w-32 select-none pointer-events-none"
@@ -97,19 +101,23 @@ export default function App() {
         {/* Main Content Area */}
         <div className="flex-1 flex flex-col relative z-10 overflow-hidden">
           {/* Header (Window Controls) */}
-          <div className="h-14 flex items-center justify-between px-6 draggable border-b border-white/5 bg-white/[0.01]">
+          <div className="h-14 flex items-center justify-between px-6 draggable border-b border-line bg-header">
             <div className="flex-1"></div>
             <div className="flex items-center gap-3 no-drag">
+              {/* KS-Proof Reader처럼 창 버튼 왼쪽, 24px 띄워서 */}
+              <div className="mr-3 flex">
+                <ThemeToggle />
+              </div>
               <button
                 onClick={minimizeApp}
-                className="w-7 h-7 rounded-full flex items-center justify-center bg-white/5 hover:bg-white/10 text-slate-400 transition-colors"
+                className="w-7 h-7 rounded-full flex items-center justify-center bg-fill hover:bg-fill-strong text-slate-400 transition-colors"
                 title="최소화"
               >
                 <Minus className="w-[18px] h-[18px]" />
               </button>
               <button
                 onClick={closeApp}
-                className="w-7 h-7 rounded-full flex items-center justify-center bg-white/5 hover:bg-red-500/20 text-slate-400 hover:text-red-400 transition-colors"
+                className="w-7 h-7 rounded-full flex items-center justify-center bg-fill hover:bg-red-500/20 text-slate-400 hover:text-red-400 transition-colors"
                 title="닫기"
               >
                 <X className="w-[18px] h-[18px]" />

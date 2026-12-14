@@ -99,8 +99,8 @@ function CopyGlyph({ className }: { className?: string }) {
 
 /**
  * 라임 버튼(KS-AutoCover의 MakeButton, 한글 아이콘은 뺌). done이면 민트 테두리 + 복사 아이콘.
- * 색은 KS-AutoCover의 라임 #C5EB3B · 민트 #46DED8을 1.25로 나눈 값 — 앱 전체에 brightness-125가
- * 걸려 있어 화면에는 원래 색으로 보인다(그대로 쓰면 노랑에 가깝게 떠서 페이지수 칸과 섞임).
+ * 색은 KS-AutoCover의 라임 #C5EB3B · 민트 #46DED8(cover-lime · cover-mint, src/index.css). 다크는 1.25로 나눈 값 —
+ * 앱 전체에 brightness-125가 걸려 있어 화면에는 원래 색으로 보인다(그대로 쓰면 노랑에 가깝게 떠서 페이지수 칸과 섞임).
  */
 function MakeButton({
   text,
@@ -124,13 +124,13 @@ function MakeButton({
   const base =
     "shrink-0 w-full h-11 rounded-[11px] flex items-center justify-center gap-2 text-[15px] font-bold transition-all no-drag active:scale-[0.98] disabled:active:scale-100 disabled:cursor-not-allowed";
   const look = disabled
-    ? "bg-white/[0.04] border border-white/[0.09] text-white/30"
+    ? "bg-ink/[0.04] border border-ink/[0.09] text-ink/30"
     : done
-      ? "bg-[#38B2AD]/[0.11] hover:bg-[#38B2AD]/[0.17] border border-[#38B2AD]/80 text-white"
-      : "bg-[#9EBC2F] hover:bg-[#AACB33] text-[#13170A] shadow-lg shadow-lime-900/20";
+      ? "bg-cover-mint/[0.11] hover:bg-cover-mint/[0.17] border border-cover-mint/80 text-ink"
+      : "bg-cover-lime hover:bg-cover-lime-hover text-[#13170A] shadow-lg shadow-lime-900/20";
   return (
     <button onClick={onClick} disabled={disabled || busy} title={title} className={`${base} ${look} ${busy ? "opacity-70" : ""}`}>
-      {done && !disabled && <CopyGlyph className="w-[18px] h-[18px] text-white" />}
+      {done && !disabled && <CopyGlyph className="w-[18px] h-[18px] text-ink" />}
       {busy ? busyText : done && !disabled ? doneText : text}
     </button>
   );
@@ -481,7 +481,7 @@ export default function CoverMaker() {
   return (
     <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,7fr)] gap-4 flex-1 min-h-0 relative z-10">
       {/* ===== 옵션 ===== */}
-      <section className="bg-black/20 border border-white/5 rounded-2xl p-4 flex flex-col min-h-0">
+      <section className="bg-well border border-line rounded-2xl p-4 flex flex-col min-h-0">
         <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-3 flex items-center gap-2 shrink-0">
           <Sliders className="w-[18px] h-[18px] text-amber-400" /> 옵션
           <ResetButton onClick={resetOptions} disabled={!info} title="옵션 초기화" />
@@ -527,8 +527,8 @@ export default function CoverMaker() {
                     disabled={!info}
                     className={`h-11 rounded-xl border text-base transition-colors no-drag disabled:opacity-50 ${
                       on
-                        ? "bg-white/[0.12] border-white/15 text-white font-semibold"
-                        : "bg-white/5 border-transparent hover:bg-white/10 text-slate-400"
+                        ? "bg-ink/[0.12] border-ink/15 text-ink font-semibold"
+                        : "bg-fill border-transparent hover:bg-fill-strong text-slate-400"
                     }`}
                   >
                     {o.label}
@@ -544,7 +544,7 @@ export default function CoverMaker() {
       <div className="grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,2fr)_minmax(0,5fr)] gap-4 min-h-0 min-w-0">
         <div className="grid grid-cols-2 gap-4 min-h-0">
           {/* ----- 페이지수 입력 ----- */}
-          <section className="bg-white/[0.03] border border-white/5 rounded-2xl p-4 flex flex-col min-h-0">
+          <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
             <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
               <Hash className="w-[18px] h-[18px] text-amber-400" /> 페이지수 입력
               <ResetButton onClick={() => setPagesText("")} disabled={!pagesText} title="페이지수 지우기" />
@@ -572,9 +572,9 @@ export default function CoverMaker() {
                 inputMode="numeric"
                 placeholder="숫자 입력"
                 disabled={!info}
-                className="min-w-0 flex-1 bg-transparent outline-none text-[26px] font-bold text-white placeholder:text-white/25 placeholder:font-semibold placeholder:text-xl tabular-nums"
+                className="min-w-0 flex-1 bg-transparent outline-none text-[26px] font-bold text-ink placeholder:text-ink/25 placeholder:font-semibold placeholder:text-xl tabular-nums"
               />
-              <span className={`shrink-0 text-sm ${overLimit ? "text-red-300 font-semibold" : "text-white/40"}`}>
+              <span className={`shrink-0 text-sm ${overLimit ? "text-red-300 font-semibold" : "text-ink/40"}`}>
                 {overLimit ? "분권 필요" : "페이지수"}
               </span>
             </label>
@@ -597,8 +597,8 @@ export default function CoverMaker() {
             onDragOver={handleDragOver}
             onDragLeave={() => setDragActive(false)}
             onDrop={handleDrop}
-            className={`bg-white/[0.03] border rounded-2xl p-4 flex flex-col min-h-0 transition-colors ${
-              dragActive ? "border-amber-400/60 bg-amber-500/[0.06]" : "border-white/5"
+            className={`bg-panel border rounded-2xl p-4 flex flex-col min-h-0 transition-colors ${
+              dragActive ? "border-amber-400/60 bg-amber-500/[0.06]" : "border-line"
             }`}
           >
             <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
@@ -609,10 +609,10 @@ export default function CoverMaker() {
             <input type="file" accept=".hwp,.hwpx" ref={fileInputRef} onChange={handleFileChange} className="hidden" />
 
             {attached ? (
-              <div className="flex-1 min-h-0 flex items-center gap-3 px-3.5 rounded-xl border border-white/10 bg-black/20">
+              <div className="flex-1 min-h-0 flex items-center gap-3 px-3.5 rounded-xl border border-line-strong bg-shade/20">
                 <FileText className="w-7 h-7 shrink-0 text-amber-400" />
                 <div className="min-w-0 flex-1">
-                  <div className="text-base font-semibold text-white truncate" title={attached}>
+                  <div className="text-base font-semibold text-ink truncate" title={attached}>
                     {baseName(attached)}
                   </div>
                   {manuscriptOk && probe && spine === null ? (
@@ -645,12 +645,12 @@ export default function CoverMaker() {
               <div
                 onClick={() => fileInputRef.current?.click()}
                 className={`flex-1 min-h-0 border-2 border-dashed rounded-xl flex items-center gap-3 px-4 transition-all cursor-pointer no-drag ${
-                  dragActive ? "border-amber-400 bg-amber-500/10" : "border-white/10 hover:border-white/20 hover:bg-white/[0.03]"
+                  dragActive ? "border-amber-400 bg-amber-500/10" : "border-line-strong hover:border-ink/20 hover:bg-ink/[0.03]"
                 }`}
               >
                 <UploadCloud className="w-8 h-8 shrink-0 text-amber-400" />
                 <div className="min-w-0">
-                  <p className="text-white text-sm font-medium">HWP/HWPX 첨부</p>
+                  <p className="text-ink text-sm font-medium">HWP/HWPX 첨부</p>
                   <p className="text-slate-500 text-[13px] mt-0.5 truncate">표지로 쓸 원고파일을 첨부하세요</p>
                 </div>
               </div>
@@ -670,7 +670,7 @@ export default function CoverMaker() {
         </div>
 
         {/* ----- 진행 및 결과 ----- */}
-        <section className="bg-white/[0.03] border border-white/5 rounded-2xl p-4 flex flex-col min-h-0">
+        <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
           <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
             <Terminal className="w-[18px] h-[18px] text-amber-400" /> 진행 및 결과
             <ResetButton onClick={resetResult} disabled={logs.length === 0 && !lastDir} title="결과 초기화" />

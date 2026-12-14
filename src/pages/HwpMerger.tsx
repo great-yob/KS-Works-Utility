@@ -73,7 +73,7 @@ const cardClass = (on: boolean) =>
   `rounded-xl border transition-all ${
     on
       ? "bg-emerald-500/20 border-emerald-400/30 text-emerald-400 font-semibold shadow-md shadow-emerald-500/15"
-      : "bg-white/5 border-transparent hover:bg-white/10 text-slate-300 font-medium"
+      : "bg-fill border-transparent hover:bg-fill-strong text-slate-300 font-medium"
   }`;
 
 const collator = new Intl.Collator("ko", { numeric: true, sensitivity: "base" });
@@ -497,7 +497,7 @@ export default function HwpMerger() {
   return (
     <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,7fr)] gap-4 flex-1 min-h-0 relative z-10">
       {/* ===== 옵션 ===== */}
-      <section className="bg-black/20 border border-white/5 rounded-2xl p-4 flex flex-col min-h-0">
+      <section className="bg-well border border-line rounded-2xl p-4 flex flex-col min-h-0">
         <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-3 flex items-center gap-2 shrink-0">
           <Sliders className="w-[18px] h-[18px] text-emerald-400" /> 옵션
           <ResetButton onClick={resetOptions} disabled={busy} title="옵션 초기화" />
@@ -524,7 +524,7 @@ export default function HwpMerger() {
             >
               <span
                 className={`relative w-9 h-5 shrink-0 rounded-full transition-colors ${
-                  options.oddStart ? "bg-emerald-400" : "bg-white/15"
+                  options.oddStart ? "bg-emerald-400" : "bg-ink/15"
                 } ${options.mode === "plain" ? "" : "opacity-50"}`}
               >
                 <span
@@ -565,7 +565,7 @@ export default function HwpMerger() {
               >
                 <span
                   className={`w-5 h-5 shrink-0 rounded-md border-2 flex items-center justify-center ${
-                    on ? "bg-emerald-400 border-emerald-400" : "border-white/25"
+                    on ? "bg-emerald-400 border-emerald-400" : "border-ink/25"
                   }`}
                 >
                   {on && <Check className="w-4 h-4 text-slate-900" strokeWidth={3} />}
@@ -590,7 +590,7 @@ export default function HwpMerger() {
                 className={`py-2 rounded-xl border text-base transition-all no-drag disabled:opacity-50 ${
                   options.format === fmt
                     ? "bg-emerald-500/20 border-emerald-400/30 text-emerald-400 font-semibold"
-                    : "bg-white/5 border-transparent hover:bg-white/10 text-slate-300"
+                    : "bg-fill border-transparent hover:bg-fill-strong text-slate-300"
                 }`}
               >
                 {fmt.toUpperCase()}
@@ -608,8 +608,8 @@ export default function HwpMerger() {
           onDragOver={handleDragOver}
           onDragLeave={() => setDragActive(false)}
           onDrop={handleDrop}
-          className={`bg-white/[0.03] border rounded-2xl p-4 flex flex-col min-h-0 transition-colors ${
-            dragActive && files.length ? "border-emerald-400/60 bg-emerald-500/[0.06]" : "border-white/5"
+          className={`bg-panel border rounded-2xl p-4 flex flex-col min-h-0 transition-colors ${
+            dragActive && files.length ? "border-emerald-400/60 bg-emerald-500/[0.06]" : "border-line"
           }`}
         >
           <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
@@ -640,11 +640,11 @@ export default function HwpMerger() {
             <div
               onClick={() => !busy && fileInputRef.current?.click()}
               className={`flex-1 min-h-[70px] border-2 border-dashed rounded-2xl flex flex-col items-center justify-center text-center px-3 transition-all cursor-pointer no-drag ${
-                dragActive ? "border-emerald-400 bg-emerald-500/10" : "border-white/10 hover:border-white/20 hover:bg-white/[0.03]"
+                dragActive ? "border-emerald-400 bg-emerald-500/10" : "border-line-strong hover:border-ink/20 hover:bg-ink/[0.03]"
               }`}
             >
               <UploadCloud className="w-7 h-7 text-emerald-400 mb-1.5" />
-              <p className="text-white text-sm font-medium">
+              <p className="text-ink text-sm font-medium">
                 {status === "scanning" ? "문서를 검사하는 중…" : "HWP/HWPX 파일 또는 폴더 첨부"}
               </p>
               <p className="text-slate-500 text-[13px] mt-0.5">
@@ -657,21 +657,21 @@ export default function HwpMerger() {
                 <button
                   onClick={toggleAll}
                   disabled={busy}
-                  className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 text-slate-300 disabled:opacity-40 no-drag"
+                  className="px-2 py-1 rounded-md bg-fill hover:bg-fill-strong text-slate-300 disabled:opacity-40 no-drag"
                 >
                   {allChecked ? "모두 해제" : "모두 선택"}
                 </button>
                 <button
                   onClick={sortByName}
                   disabled={busy}
-                  className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 text-slate-300 disabled:opacity-40 flex items-center gap-1 no-drag"
+                  className="px-2 py-1 rounded-md bg-fill hover:bg-fill-strong text-slate-300 disabled:opacity-40 flex items-center gap-1 no-drag"
                 >
                   <ArrowDownAZ className="w-4 h-4" /> 이름순
                 </button>
                 <button
                   onClick={() => fileInputRef.current?.click()}
                   disabled={busy}
-                  className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 text-slate-300 disabled:opacity-40 flex items-center gap-1 no-drag"
+                  className="px-2 py-1 rounded-md bg-fill hover:bg-fill-strong text-slate-300 disabled:opacity-40 flex items-center gap-1 no-drag"
                 >
                   <Plus className="w-4 h-4" /> 추가
                 </button>
@@ -680,7 +680,7 @@ export default function HwpMerger() {
                 </span>
               </div>
 
-              <div className="flex-1 min-h-0 overflow-auto terminal-scroll bg-black/20 border border-white/5 rounded-xl p-1">
+              <div className="flex-1 min-h-0 overflow-auto terminal-scroll bg-shade/20 border border-line rounded-xl p-1">
                 {files.map((f, i) => {
                   const ok = f.status === "ok";
                   const order = orderOf.get(f.id);
@@ -716,7 +716,7 @@ export default function HwpMerger() {
                       className={`group relative flex items-center gap-1.5 h-7 px-1 rounded-md text-sm no-drag ${
                         dragRow === f.id ? "opacity-40" : ""
                       } ${f.checked && ok ? "text-slate-200" : "text-slate-500"} ${
-                        f.outcome === "fail" || f.outcome === "hang" ? "bg-red-500/10" : "hover:bg-white/[0.04]"
+                        f.outcome === "fail" || f.outcome === "hang" ? "bg-red-500/10" : "hover:bg-ink/[0.04]"
                       }`}
                     >
                       {target && (
@@ -744,7 +744,7 @@ export default function HwpMerger() {
                         </span>
                       )}
                       {ok && f.previous && (
-                        <span className={`${CHIP_BASE} bg-white/10 ring-white/15 text-slate-300`}>
+                        <span className={`${CHIP_BASE} bg-fill-strong ring-ink/15 text-slate-300`}>
                           {f.previous === "merge" ? "이전 합본" : "변환본"}
                         </span>
                       )}
@@ -783,7 +783,7 @@ export default function HwpMerger() {
                           <button
                             onClick={() => move(f.id, -1)}
                             disabled={busy || i === 0}
-                            className="p-0.5 rounded hover:bg-white/10 disabled:opacity-30"
+                            className="p-0.5 rounded hover:bg-fill-strong disabled:opacity-30"
                             title="위로"
                           >
                             <ChevronUp className="w-4 h-4" />
@@ -791,7 +791,7 @@ export default function HwpMerger() {
                           <button
                             onClick={() => move(f.id, 1)}
                             disabled={busy || i === files.length - 1}
-                            className="p-0.5 rounded hover:bg-white/10 disabled:opacity-30"
+                            className="p-0.5 rounded hover:bg-fill-strong disabled:opacity-30"
                             title="아래로"
                           >
                             <ChevronDown className="w-4 h-4" />
@@ -815,7 +815,7 @@ export default function HwpMerger() {
                 onClick={startMerge}
                 disabled={busy || selected.length === 0 || !hangul}
                 title={selected.length === 0 ? "합본할 파일을 체크하세요" : undefined}
-                className="shrink-0 mt-2 w-full bg-amber-500 hover:bg-amber-400 disabled:bg-white/10 disabled:text-slate-500 disabled:shadow-none text-slate-900 font-bold py-2.5 rounded-xl shadow-lg shadow-amber-900/30 transition-all active:scale-95 no-drag"
+                className="shrink-0 mt-2 w-full bg-amber-500 hover:bg-amber-400 disabled:bg-fill-strong disabled:text-slate-500 disabled:shadow-none text-slate-900 font-bold py-2.5 rounded-xl shadow-lg shadow-amber-900/30 transition-all active:scale-95 no-drag"
               >
                 {selected.length === 0 ? "합본할 파일을 체크하세요" : status === "done" ? "다시 합본" : "합본 시작"}
               </button>
@@ -825,7 +825,7 @@ export default function HwpMerger() {
         </section>
 
         {/* ----- 진행 및 결과 ----- */}
-        <section className="bg-white/[0.03] border border-white/5 rounded-2xl p-4 flex flex-col min-h-0">
+        <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
           <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
             <Terminal className="w-[18px] h-[18px] text-emerald-400" /> 진행 및 결과
             <ResetButton onClick={resetResult} disabled={busy} title="결과 초기화" />
@@ -839,13 +839,13 @@ export default function HwpMerger() {
                     <span className="text-amber-400 animate-pulse">{progress.label || "합치는 중…"}</span>
                     <span className="text-slate-400 tabular-nums">{pct}%</span>
                   </div>
-                  <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                  <div className="h-1.5 rounded-full bg-fill-strong overflow-hidden">
                     <div className="h-full bg-amber-400 transition-all duration-300" style={{ width: `${pct}%` }} />
                   </div>
                 </div>
                 <button
                   onClick={cancelMerge}
-                  className="shrink-0 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-red-500/20 text-slate-300 hover:text-red-300 text-sm no-drag"
+                  className="shrink-0 px-3 py-1.5 rounded-lg bg-fill hover:bg-red-500/20 text-slate-300 hover:text-red-300 text-sm no-drag"
                 >
                   취소
                 </button>

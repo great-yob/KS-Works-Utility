@@ -8,10 +8,12 @@ import spineIcon from "../assets/cover/spine.svg";
  *    그 아래 책등을 포함한 표지 전체 크기(.hwp의 편집 용지). 페이지수가 없으면 책등 대신 접는 선.
  */
 
-// 종이·재단선·책등 색: KS-AutoCover의 #F4F5F7 · #2A2F38 · #FFA000을 1.25로 나눈 값(앱 전체의 brightness-125를 거쳐 원래 색으로 보임).
-const SHEET_COLOR = "#C3C4C6";
-const TRIM_COLOR = "#22262D";
-const SPINE_COLOR = "#CC8000";
+// 종이·재단선·책등 색: KS-AutoCover의 #F4F5F7 · #2A2F38 · #FFA000. 다크는 1.25로 나눈 값(앱 전체의 brightness-125를
+// 거쳐 원래 색으로 보임), 라이트는 원래 값 + 흰 바탕에서 종이가 묻히지 않게 옅은 테두리 — src/index.css의 --cover-*.
+const SHEET_COLOR = "var(--cover-sheet)";
+const TRIM_COLOR = "var(--cover-trim)";
+const SPINE_COLOR = "var(--cover-spine)";
+const EDGE_COLOR = "var(--cover-edge)";
 
 const SHEET_W = 176; // 표지 그림의 폭(px) — 높이는 용지 비율대로
 const REF_W = 124; // KS-AutoCover의 그림 폭: 책등 과장 비율은 이 폭 기준
@@ -52,6 +54,7 @@ function Sheet({ spine, pageW, pageH }: { spine: number | null; pageW: number; p
   return (
     <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="block">
       <rect width={w} height={h} fill={SHEET_COLOR} />
+      <rect x={0.5} y={0.5} width={w - 1} height={h - 1} fill="none" stroke={EDGE_COLOR} />
       {spine !== null ? (
         <rect x={cx - half} y={TRIM} width={half * 2} height={h - 2 * TRIM} fill={SPINE_COLOR} />
       ) : (
@@ -77,17 +80,17 @@ export default function CoverBoard({
   const has = spine !== null;
   return (
     <div className="shrink-0 mb-2">
-      <div className="rounded-[14px] bg-black/50 border border-white/10 px-5 py-4 flex items-center gap-6">
+      <div className="rounded-[14px] bg-shade/50 border border-line-strong px-5 py-4 flex items-center gap-6">
         {/* 책등 폭 */}
         <div className="shrink-0 w-[150px]">
           <img src={spineIcon} alt="" draggable={false} className={`w-9 h-9 mb-1 ${has ? "" : "opacity-45"}`} />
           <div className="flex items-baseline gap-1 leading-none">
             <span
-              className={`text-[56px] tabular-nums tracking-tight ${has ? "font-extrabold text-white" : "font-light text-white/25"}`}
+              className={`text-[56px] tabular-nums tracking-tight ${has ? "font-extrabold text-ink" : "font-light text-ink/25"}`}
             >
               {has ? spine : "–"}
             </span>
-            <span className={`text-lg font-semibold ${has ? "text-white/55" : "text-white/25"}`}>mm</span>
+            <span className={`text-lg font-semibold ${has ? "text-ink/55" : "text-ink/25"}`}>mm</span>
           </div>
           <div className="mt-1.5 text-[13px] text-slate-500">책등 폭</div>
         </div>
@@ -105,7 +108,7 @@ export default function CoverBoard({
         {/* 표지 그림 + 전체 크기 */}
         <div className="shrink-0 flex flex-col items-center gap-1.5">
           <Sheet spine={spine} pageW={pageW} pageH={pageH} />
-          <span className={`text-sm font-bold tabular-nums ${has ? "text-white/75" : "text-white/30"}`}>
+          <span className={`text-sm font-bold tabular-nums ${has ? "text-ink/75" : "text-ink/30"}`}>
             {pageW} × {pageH}
           </span>
         </div>

@@ -141,7 +141,7 @@ export function CoverIcon(props: IconProps) {
     .join("");
   return (
     <svg viewBox="0 0 24 24" fill="none" {...props}>
-      <rect x={l} y={t} width={r - l} height={b - t} rx={0.8} fill="#F4F5F7" />
+      <rect x={l} y={t} width={r - l} height={b - t} rx={0.8} fill="#F4F5F7" stroke="var(--cover-edge)" strokeWidth={0.6} />
       <rect x={cx - half} y={t + inset} width={half * 2} height={b - t - 2 * inset} fill="#FFA000" />
       <path d={marks} stroke="#2A2F38" strokeWidth={0.8} strokeLinecap="round" />
     </svg>

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, screen } from 'electron';
+import { app, BrowserWindow, ipcMain, nativeTheme, screen } from 'electron';
 import path from 'path';
 import os from 'os';
 import fs from 'fs';
@@ -20,6 +20,51 @@ function logUpdate(line: string) {
   } catch {
     /* logging must never crash the app */
   }
+}
+
+// Saved user settings (theme now; the mini widget later): %APPDATA%\ks-works-utility\settings.json.
+// Not the page's localStorage: the prod server listens on a random port, so the page's origin —
+// and with it localStorage — changes on every launch.
+function settingsPath(): string {
+  return path.join(app.getPath('userData'), 'settings.json');
+}
+function readSettings(): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+function writeSettings(patch: unknown) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return;
+  const next = { ...readSettings(), ...(patch as Record<string, unknown>) };
+  // Write-then-rename so a crash mid-write can't leave a half file (which would reset every setting).
+  const file = settingsPath();
+  const tmp = file + '.tmp';
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2));
+  fs.renameSync(tmp, file);
+}
+ipcMain.on('settings:get', (e) => { e.returnValue = readSettings(); });
+ipcMain.handle('settings:set', (_e, patch) => {
+  writeSettings(patch);
+  const theme = (patch as { theme?: unknown } | null)?.theme;
+  if (theme === 'dark' || theme === 'light') applyWindowTheme(theme);
+});
+
+// The window itself follows the app theme: Windows 11 draws the native shadow and 1px border
+// darker for a dark-mode window (nativeTheme 'dark' → measured #5F5F5F next to the window vs
+// #717171 for 'light' on a #808080 backdrop) — Proof Reader sets its DWM border per theme the same way.
+// backgroundColor only shows before the page paints: the app colour (dark one ×1.25, the page's brightness-125).
+type AppTheme = 'dark' | 'light';
+const WINDOW_BG: Record<AppTheme, string> = { dark: '#181C24', light: '#F6F7F9' };
+function savedTheme(): AppTheme {
+  return readSettings().theme === 'light' ? 'light' : 'dark';
+}
+function applyWindowTheme(theme: AppTheme) {
+  nativeTheme.themeSource = theme;
+  for (const w of BrowserWindow.getAllWindows()) w.setBackgroundColor(WINDOW_BG[theme]);
 }
 
 // Force production environment in Electron so Vite dev server isn't started
@@ -119,11 +164,17 @@ async function createWindow() {
     const area = screen.getPrimaryDisplay().workAreaSize;
     const zoom = Math.min(1, (area.width - 24) / DESIGN.width, (area.height - 24) / DESIGN.height);
 
+    // Frameless but NOT transparent: only then does Windows draw the native drop shadow, the 1px
+    // border and (Windows 11) the rounded corners, like KS-Proof Reader / Explorer. A transparent
+    // window gets none of them (measured 2026-12-14, Electron 42). Windows 10: shadow, square corners.
+    const theme = savedTheme();
+    nativeTheme.themeSource = theme;
     const win = new BrowserWindow({
       width: Math.round(DESIGN.width * zoom),
       height: Math.round(DESIGN.height * zoom),
       frame: false,
-      transparent: true,
+      transparent: false,
+      backgroundColor: WINDOW_BG[theme],
       resizable: false,
       maximizable: false,
       fullscreenable: false,

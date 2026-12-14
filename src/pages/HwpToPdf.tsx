@@ -90,7 +90,7 @@ const cardClass = (on: boolean) =>
   `rounded-xl border transition-all ${
     on
       ? "bg-rose-500/20 border-rose-400/30 text-rose-300 font-semibold shadow-md shadow-rose-500/15"
-      : "bg-white/5 border-transparent hover:bg-white/10 text-slate-300 font-medium"
+      : "bg-fill border-transparent hover:bg-fill-strong text-slate-300 font-medium"
   }`;
 
 const STATUS_BADGE: Record<Exclude<ScanFile["status"], "ok">, string> = {
@@ -509,7 +509,7 @@ export default function HwpToPdf() {
   return (
     <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,7fr)] gap-4 flex-1 min-h-0 relative z-10">
       {/* ===== 옵션 ===== */}
-      <section className="bg-black/20 border border-white/5 rounded-2xl p-4 flex flex-col min-h-0">
+      <section className="bg-well border border-line rounded-2xl p-4 flex flex-col min-h-0">
         <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-3 flex items-center gap-2 shrink-0">
           <Sliders className="w-[18px] h-[18px] text-rose-400" /> 옵션
           <ResetButton onClick={resetOptions} disabled={busy} title="옵션 초기화" />
@@ -563,8 +563,8 @@ export default function HwpToPdf() {
           onDragOver={handleDragOver}
           onDragLeave={() => setDragActive(false)}
           onDrop={handleDrop}
-          className={`bg-white/[0.03] border rounded-2xl p-4 flex flex-col min-h-0 transition-colors ${
-            dragActive && files.length ? "border-rose-400/60 bg-rose-500/[0.06]" : "border-white/5"
+          className={`bg-panel border rounded-2xl p-4 flex flex-col min-h-0 transition-colors ${
+            dragActive && files.length ? "border-rose-400/60 bg-rose-500/[0.06]" : "border-line"
           }`}
         >
           <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
@@ -588,11 +588,11 @@ export default function HwpToPdf() {
             <div
               onClick={() => !busy && fileInputRef.current?.click()}
               className={`flex-1 min-h-[70px] border-2 border-dashed rounded-2xl flex flex-col items-center justify-center text-center px-3 transition-all cursor-pointer no-drag ${
-                dragActive ? "border-rose-400 bg-rose-500/10" : "border-white/10 hover:border-white/20 hover:bg-white/[0.03]"
+                dragActive ? "border-rose-400 bg-rose-500/10" : "border-line-strong hover:border-ink/20 hover:bg-ink/[0.03]"
               }`}
             >
               <UploadCloud className="w-7 h-7 text-rose-400 mb-1.5" />
-              <p className="text-white text-sm font-medium">
+              <p className="text-ink text-sm font-medium">
                 {status === "scanning" ? "문서를 검사하는 중…" : "HWP/HWPX 파일 또는 폴더 첨부"}
               </p>
               <p className="text-slate-500 text-[13px] mt-0.5">PDF는 원본과 같은 폴더에 생성</p>
@@ -603,21 +603,21 @@ export default function HwpToPdf() {
                 <button
                   onClick={toggleAll}
                   disabled={busy}
-                  className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 text-slate-300 disabled:opacity-40 no-drag"
+                  className="px-2 py-1 rounded-md bg-fill hover:bg-fill-strong text-slate-300 disabled:opacity-40 no-drag"
                 >
                   {allChecked ? "모두 해제" : "모두 선택"}
                 </button>
                 <button
                   onClick={sortByName}
                   disabled={busy}
-                  className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 text-slate-300 disabled:opacity-40 flex items-center gap-1 no-drag"
+                  className="px-2 py-1 rounded-md bg-fill hover:bg-fill-strong text-slate-300 disabled:opacity-40 flex items-center gap-1 no-drag"
                 >
                   <ArrowDownAZ className="w-4 h-4" /> 이름순
                 </button>
                 <button
                   onClick={() => fileInputRef.current?.click()}
                   disabled={busy}
-                  className="px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 text-slate-300 disabled:opacity-40 flex items-center gap-1 no-drag"
+                  className="px-2 py-1 rounded-md bg-fill hover:bg-fill-strong text-slate-300 disabled:opacity-40 flex items-center gap-1 no-drag"
                 >
                   <Plus className="w-4 h-4" /> 추가
                 </button>
@@ -626,7 +626,7 @@ export default function HwpToPdf() {
                 </span>
               </div>
 
-              <div className="flex-1 min-h-0 overflow-auto terminal-scroll bg-black/20 border border-white/5 rounded-xl p-1">
+              <div className="flex-1 min-h-0 overflow-auto terminal-scroll bg-shade/20 border border-line rounded-xl p-1">
                 {files.map((f) => {
                   const ok = f.status === "ok";
                   return (
@@ -635,7 +635,7 @@ export default function HwpToPdf() {
                       title={f.note || f.message || f.out || f.path}
                       className={`group flex items-center gap-1.5 h-7 px-1.5 rounded-md text-sm no-drag ${
                         f.checked && ok ? "text-slate-200" : "text-slate-500"
-                      } ${f.outcome === "fail" ? "bg-red-500/10" : "hover:bg-white/[0.04]"}`}
+                      } ${f.outcome === "fail" ? "bg-red-500/10" : "hover:bg-ink/[0.04]"}`}
                     >
                       <input
                         type="checkbox"
@@ -698,7 +698,7 @@ export default function HwpToPdf() {
                 onClick={startConvert}
                 disabled={busy || selected.length === 0 || !!blocked || versions === null}
                 title={blocked || (selected.length === 0 ? "변환할 파일을 체크하세요" : undefined)}
-                className="shrink-0 mt-2 w-full bg-amber-500 hover:bg-amber-400 disabled:bg-white/10 disabled:text-slate-500 disabled:shadow-none text-slate-900 font-bold py-2.5 rounded-xl shadow-lg shadow-amber-900/30 transition-all active:scale-95 no-drag"
+                className="shrink-0 mt-2 w-full bg-amber-500 hover:bg-amber-400 disabled:bg-fill-strong disabled:text-slate-500 disabled:shadow-none text-slate-900 font-bold py-2.5 rounded-xl shadow-lg shadow-amber-900/30 transition-all active:scale-95 no-drag"
               >
                 {selected.length === 0 ? "변환할 파일을 체크하세요" : status === "done" ? "다시 변환" : "PDF 변환 시작"}
               </button>
@@ -707,7 +707,7 @@ export default function HwpToPdf() {
         </section>
 
         {/* ----- 진행 및 결과 ----- */}
-        <section className="bg-white/[0.03] border border-white/5 rounded-2xl p-4 flex flex-col min-h-0">
+        <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
           <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
             <Terminal className="w-[18px] h-[18px] text-rose-400" /> 진행 및 결과
             <ResetButton onClick={resetResult} disabled={busy} title="결과 초기화" />
@@ -738,7 +738,7 @@ export default function HwpToPdf() {
                       </span>
                     )}
                   </div>
-                  <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+                  <div className="h-2 rounded-full bg-fill-strong overflow-hidden">
                     <div
                       className={`h-full bg-amber-400 transition-all duration-200 ${
                         shown && shown.phase !== "print" ? "animate-pulse" : ""
@@ -772,7 +772,7 @@ export default function HwpToPdf() {
                   {progress.total > 1 && (
                     <div className="mt-1.5 flex items-center gap-2 text-[13px] tabular-nums text-slate-400">
                       <span className="shrink-0">전체</span>
-                      <div className="flex-1 h-1 rounded-full bg-white/10 overflow-hidden">
+                      <div className="flex-1 h-1 rounded-full bg-fill-strong overflow-hidden">
                         <div className="h-full bg-rose-400/80 transition-all duration-300" style={{ width: `${pct}%` }} />
                       </div>
                       <span className="shrink-0">
@@ -786,7 +786,7 @@ export default function HwpToPdf() {
                 <button
                   onClick={cancelConvert}
                   disabled={cancelling}
-                  className="shrink-0 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-red-500/20 text-slate-300 hover:text-red-300 text-sm disabled:opacity-50 no-drag"
+                  className="shrink-0 px-3 py-1.5 rounded-lg bg-fill hover:bg-red-500/20 text-slate-300 hover:text-red-300 text-sm disabled:opacity-50 no-drag"
                 >
                   취소
                 </button>

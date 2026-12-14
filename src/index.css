@@ -2,9 +2,159 @@
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap');
 @import "tailwindcss";
 
+/*
+ * 라이트/다크 테마 — <html data-theme="dark|light"> (src/theme.ts가 붙인다).
+ *
+ * 화면은 다크 기준으로 쓴다. 라이트는 아래 [data-theme="light"] 블록이 따라오게 한다:
+ *  - 역할 색(bg-app · bg-panel · border-line …)은 모드마다 값이 바뀐다. 다크 값은 예전 클래스 그대로
+ *    (bg-white/5 → bg-fill 등)라 다크 화면은 바뀌지 않았다. 라이트 값은 KS-Proof Reader의 LIGHT 팔레트.
+ *  - ink = '글자·겹침' 색(다크 흰색, 라이트 거의 검정): bg-ink/[0.04] · text-ink/40처럼 흰 반투명 대신 쓴다.
+ *    bg-white/N · border-white/N은 라이트에서 흰 바탕에 묻히니 새 화면에서도 쓰지 말 것.
+ *    text-white는 진한 단색 버튼(bg-emerald-600 등) 위 글자에만 — 그 밖의 흰 글자는 text-ink.
+ *  - shade = '들어간 면' 색(다크 검정, 라이트 연회색): 로그 창 등 bg-shade/30.
+ *  - slate 50~600과 강조색 100~400은 라이트에서 진한 단계로 다시 매핑된다(흰 바탕에서 읽히게) —
+ *    text-slate-400 · text-emerald-300을 그대로 쓰면 라이트가 알아서 따라온다.
+ *  - 앱 전체 brightness-125는 다크에만 걸린다(dark:brightness-125). 그래서 다크에서만 쓰는 고정색은
+ *    1.25로 나눈 값으로 적는다(표지 제작의 cover-* 색, 테마 토글).
+ */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+@custom-variant light (&:where([data-theme="light"], [data-theme="light"] *));
+
 @theme {
   --font-sans: "Pretendard", -apple-system, BlinkMacSystemFont, system-ui, Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* 역할 색 — 다크 값(= 예전 클래스) */
+  --color-app: #13161d;
+  --color-sidebar: rgb(255 255 255 / 0.02);
+  --color-header: rgb(255 255 255 / 0.01);
+  --color-panel: rgb(255 255 255 / 0.03);
+  --color-well: rgb(0 0 0 / 0.2);
+  --color-raised: #1a1e27;
+  --color-menu: #151b27;
+  --color-fill: rgb(255 255 255 / 0.05);
+  --color-fill-strong: rgb(255 255 255 / 0.1);
+  --color-line: rgb(255 255 255 / 0.05);
+  --color-line-strong: rgb(255 255 255 / 0.1);
+  --color-ink: #ffffff;
+  --color-shade: #000000;
+
+  /* 표지 제작 — KS-AutoCover 색(다크는 ÷1.25) */
+  --color-cover-lime: #9ebc2f;
+  --color-cover-lime-hover: #aacb33;
+  --color-cover-mint: #38b2ad;
+}
+
+/* 표지 그림(CoverBoard SVG)의 종이·재단선·책등·종이 테두리 — 클래스가 아니라 fill로 쓰여 @theme 밖에 둔다 */
+:root {
+  --cover-sheet: #c3c4c6;
+  --cover-trim: #22262d;
+  --cover-spine: #cc8000;
+  --cover-edge: transparent;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* KS-Proof Reader LIGHT: bg #F6F7F9 · surface #FFFFFF · surface_alt #F2F4F7 · surface_hover #E9EDF2 ·
+     border #E3E7EC · border_strong #CBD2DA · text #1A1D23 · text_sub #586172 · muted #8A93A1 · dim #B6BDC7 */
+  --color-app: #f6f7f9;
+  --color-sidebar: #ffffff;
+  --color-header: #ffffff;
+  --color-panel: #ffffff;
+  --color-well: #ffffff;
+  --color-raised: #ffffff;
+  --color-menu: #ffffff;
+  --color-fill: #f2f4f7;
+  --color-fill-strong: #e9edf2;
+  --color-line: #e3e7ec;
+  --color-line-strong: #cbd2da;
+  --color-ink: #1a1d23;
+  --color-shade: #d5dbe3;
+
+  --color-cover-lime: #c5eb3b;
+  --color-cover-lime-hover: #b5d932;
+  --color-cover-mint: #2fa8a2;
+  --cover-sheet: #f4f5f7;
+  --cover-trim: #2a2f38;
+  --cover-spine: #ffa000;
+  --cover-edge: #cbd2da;
+
+  /* 글자 단계(slate) — 다크에서 밝을수록 라이트에서 진하게 */
+  --color-slate-50: #1a1d23;
+  --color-slate-100: #1a1d23;
+  --color-slate-200: #1a1d23;
+  --color-slate-300: #3a414d;
+  --color-slate-400: #586172;
+  --color-slate-500: #8a93a1;
+  --color-slate-600: #b6bdc7;
+
+  /* 강조색 100~400 → 800~600 (흰 바탕 대비). 값은 Tailwind 팔레트 그대로. */
+  --color-red-100: oklch(44.4% 0.177 26.899);
+  --color-red-200: oklch(44.4% 0.177 26.899);
+  --color-red-300: oklch(50.5% 0.213 27.518);
+  --color-red-400: oklch(57.7% 0.245 27.325);
+  --color-rose-100: oklch(45.5% 0.188 13.697);
+  --color-rose-200: oklch(45.5% 0.188 13.697);
+  --color-rose-300: oklch(51.4% 0.222 16.935);
+  --color-rose-400: oklch(58.6% 0.253 17.585);
+  --color-amber-100: oklch(47.3% 0.137 46.201);
+  --color-amber-200: oklch(47.3% 0.137 46.201);
+  --color-amber-300: oklch(55.5% 0.163 48.998);
+  --color-amber-400: oklch(66.6% 0.179 58.318);
+  --color-yellow-100: oklch(47.6% 0.114 61.907);
+  --color-yellow-200: oklch(47.6% 0.114 61.907);
+  --color-yellow-300: oklch(55.4% 0.135 66.442);
+  --color-yellow-400: oklch(68.1% 0.162 75.834);
+  --color-lime-100: oklch(45.3% 0.124 130.933);
+  --color-lime-200: oklch(45.3% 0.124 130.933);
+  --color-lime-300: oklch(53.2% 0.157 131.589);
+  --color-lime-400: oklch(64.8% 0.2 131.684);
+  --color-green-100: oklch(44.8% 0.119 151.328);
+  --color-green-200: oklch(44.8% 0.119 151.328);
+  --color-green-300: oklch(52.7% 0.154 150.069);
+  --color-green-400: oklch(62.7% 0.194 149.214);
+  --color-emerald-100: oklch(43.2% 0.095 166.913);
+  --color-emerald-200: oklch(43.2% 0.095 166.913);
+  --color-emerald-300: oklch(50.8% 0.118 165.612);
+  --color-emerald-400: oklch(59.6% 0.145 163.225);
+  --color-teal-100: oklch(43.7% 0.078 188.216);
+  --color-teal-200: oklch(43.7% 0.078 188.216);
+  --color-teal-300: oklch(51.1% 0.096 186.391);
+  --color-teal-400: oklch(60% 0.118 184.704);
+  --color-sky-100: oklch(44.3% 0.11 240.79);
+  --color-sky-200: oklch(44.3% 0.11 240.79);
+  --color-sky-300: oklch(50% 0.134 242.749);
+  --color-sky-400: oklch(58.8% 0.158 241.966);
+  --color-blue-100: oklch(42.4% 0.199 265.638);
+  --color-blue-200: oklch(42.4% 0.199 265.638);
+  --color-blue-300: oklch(48.8% 0.243 264.376);
+  --color-blue-400: oklch(54.6% 0.245 262.881);
+  --color-indigo-100: oklch(39.8% 0.195 277.366);
+  --color-indigo-200: oklch(39.8% 0.195 277.366);
+  --color-indigo-300: oklch(45.7% 0.24 277.023);
+  --color-indigo-400: oklch(51.1% 0.262 276.966);
+  --color-violet-100: oklch(43.2% 0.232 292.759);
+  --color-violet-200: oklch(43.2% 0.232 292.759);
+  --color-violet-300: oklch(49.1% 0.27 292.581);
+  --color-violet-400: oklch(54.1% 0.281 293.009);
+
+  --scroll-track: rgba(0, 0, 0, 0.04);
+  --scroll-thumb: rgba(0, 0, 0, 0.18);
+  --scroll-thumb-hover: rgba(0, 0, 0, 0.3);
+}
+
+/* 테마를 바꾸는 순간만 색이 부드럽게 넘어가게(src/theme.ts가 0.4초 동안 붙였다 뗀다).
+   테마 토글은 스스로 프레임마다 색을 그리므로 뺀다. */
+.theme-switching,
+.theme-switching *:not(.theme-toggle, .theme-toggle *) {
+  transition:
+    background-color 0.35s ease,
+    border-color 0.35s ease,
+    color 0.35s ease,
+    fill 0.35s ease,
+    stroke 0.35s ease,
+    filter 0.35s ease !important;
 }
 
 html, body {
@@ -24,30 +174,22 @@ html, body {
   font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, Roboto, sans-serif !important;
 }
 
-/* Custom glowing effects and glassmorphism helpers */
-.glass-panel {
-  background: rgba(15, 23, 42, 0.45);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-}
-
 .terminal-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 .terminal-scroll::-webkit-scrollbar-track {
-  background: rgba(0, 0, 0, 0.1);
+  background: var(--scroll-track, rgba(0, 0, 0, 0.1));
 }
 
 .terminal-scroll::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
+  background: var(--scroll-thumb, rgba(255, 255, 255, 0.15));
   border-radius: 4px;
 }
 
 .terminal-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.25);
+  background: var(--scroll-thumb-hover, rgba(255, 255, 255, 0.25));
 }
 
 .draggable {

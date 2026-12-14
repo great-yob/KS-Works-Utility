@@ -82,8 +82,8 @@ export function UpdateModal({ u }: { u: UpdateState }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center rounded-2xl bg-black/60 backdrop-blur-sm no-drag">
-      <div className="w-[440px] rounded-2xl border border-white/10 bg-[#1a1e27] shadow-2xl shadow-black/50 p-6">
+    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-sm no-drag">
+      <div className="w-[440px] rounded-2xl border border-line-strong bg-raised shadow-2xl shadow-black/50 p-6">
         {/* Title */}
         <div className="flex items-center gap-3 mb-4">
           <div
@@ -119,7 +119,7 @@ export function UpdateModal({ u }: { u: UpdateState }) {
 
         {/* What's new */}
         {notes.length > 0 && phase !== "error" && (
-          <ul className="mb-4 max-h-36 overflow-y-auto rounded-xl bg-white/[0.03] border border-white/5 px-4 py-3 space-y-1">
+          <ul className="mb-4 max-h-36 overflow-y-auto rounded-xl bg-ink/[0.03] border border-line px-4 py-3 space-y-1">
             {notes.map((n, i) => (
               <li key={i} className="text-sm text-slate-300 leading-snug flex gap-2">
                 <span className="text-slate-500">•</span>
@@ -138,7 +138,7 @@ export function UpdateModal({ u }: { u: UpdateState }) {
               </span>
               <span className="font-mono text-slate-200">{pct}%</span>
             </div>
-            <div className="h-2.5 rounded-full bg-white/10 overflow-hidden">
+            <div className="h-2.5 rounded-full bg-fill-strong overflow-hidden">
               <div
                 className={`h-full rounded-full transition-all duration-300 ${
                   phase === "ready" ? "bg-emerald-400" : dl ? "bg-blue-400" : "bg-blue-400/60 animate-pulse"
@@ -173,7 +173,7 @@ export function UpdateModal({ u }: { u: UpdateState }) {
           <button
             onClick={() => u.setOpen(false)}
             disabled={restarting}
-            className="px-4 py-2.5 rounded-xl text-sm text-slate-300 bg-white/5 hover:bg-white/10 transition-colors disabled:opacity-40"
+            className="px-4 py-2.5 rounded-xl text-sm text-slate-300 bg-fill hover:bg-fill-strong transition-colors disabled:opacity-40"
             title={phase === "ready" ? "앱을 닫을 때 자동으로 설치됩니다" : undefined}
           >
             {phase === "error" ? "닫기" : phase === "ready" ? "나중에" : "닫고 계속 받기"}
@@ -182,7 +182,7 @@ export function UpdateModal({ u }: { u: UpdateState }) {
             <button
               onClick={restart}
               disabled={phase !== "ready" || restarting}
-              className="px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 transition-colors bg-emerald-500 text-[#0d1a14] hover:bg-emerald-400 disabled:bg-white/10 disabled:text-slate-500"
+              className="px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 transition-colors bg-emerald-500 text-[#0d1a14] hover:bg-emerald-400 disabled:bg-fill-strong disabled:text-slate-500"
             >
               {restarting ? (
                 <Loader2 className="w-[18px] h-[18px] animate-spin" />
@@ -214,7 +214,7 @@ export function UpdatePill({ u }: { u: UpdateState }) {
       className={`mt-2 mb-3 mx-3 px-3 py-2.5 rounded-xl border text-left transition-colors no-drag ${
         ready
           ? "bg-emerald-500/10 border-emerald-500/25 text-emerald-300 hover:bg-emerald-500/20"
-          : "bg-white/[0.03] border-white/5 text-slate-400 hover:bg-white/[0.06]"
+          : "bg-ink/[0.03] border-line text-slate-400 hover:bg-ink/[0.06]"
       }`}
       title={`v${u.info.version}`}
     >
@@ -223,7 +223,7 @@ export function UpdatePill({ u }: { u: UpdateState }) {
         <span>{ready ? "업데이트 — 재시작" : `업데이트 받는 중 ${dl ? dl.percent : 0}%`}</span>
       </div>
       {!ready && (
-        <div className="h-1 mt-1.5 rounded-full bg-white/10 overflow-hidden">
+        <div className="h-1 mt-1.5 rounded-full bg-fill-strong overflow-hidden">
           <div className="h-full bg-blue-400 transition-all duration-300" style={{ width: `${dl ? dl.percent : 0}%` }} />
         </div>
       )}

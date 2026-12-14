@@ -25,9 +25,18 @@ type UpdateStatus =
   | ({ state: "downloaded" } & UpdateInfo)
   | { state: "error"; message: string; version?: string };
 
+/** Persistent user settings (userData/settings.json, owned by the main process). */
+interface AppSettings {
+  theme?: "dark" | "light";
+}
+
 interface ElectronAPI {
   /** Absolute path of a dropped File (Electron webUtils). Empty string in a browser. */
   getPathForFile: (file: File) => string;
+  /** The saved settings — synchronous so the theme is applied before the first paint. */
+  getSettings?: () => AppSettings;
+  /** Merge a patch into the saved settings. */
+  setSettings?: (patch: Partial<AppSettings>) => Promise<void>;
   /** Subscribe to update status; returns an unsubscribe function. */
   onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
   /** Trigger an update check manually. */

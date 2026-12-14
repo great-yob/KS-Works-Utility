@@ -9,6 +9,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }
   },
 
+  // --- Saved settings (theme, …) — userData/settings.json in the main process.
+  // Synchronous read so the renderer can set the theme before its first paint.
+  getSettings: () => {
+    try {
+      return ipcRenderer.sendSync('settings:get') || {};
+    } catch (e) {
+      return {};
+    }
+  },
+  setSettings: (patch: Record<string, unknown>) => ipcRenderer.invoke('settings:set', patch),
+
   // --- Auto-update bridge ---------------------------------------------------
   // Subscribe to update status pushes from the main process. Returns an
   // unsubscribe function so React effects can clean up.

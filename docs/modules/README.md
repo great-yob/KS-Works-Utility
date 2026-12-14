@@ -20,5 +20,6 @@ Split out of the former single CLAUDE.md (2026-12-14, v1.4.5) so a session loads
 | [image-convert.md](image-convert.md) | 이미지 변환 endpoints and worker |
 | [build-workers.md](build-workers.md) | rebuilding Ghostscript / image_worker / hwp_worker, hidden imports |
 | [auto-update.md](auto-update.md) | electron-updater, update modal, publishing config |
+| [theme.md](theme.md) | light/dark theme: colour roles (`ink`, `panel`, `line`…), light remap of slate/accent shades, settings.json persistence, the toggle, native window border/shadow measurement |
 
 Writing rules: English for technical text, Korean for UI strings/log text and names staff use; date measurements (`measured 2026-12-14 on 한글 2010`); put a fact in the one doc that owns it and link from others instead of copying.

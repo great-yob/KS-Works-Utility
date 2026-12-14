@@ -235,7 +235,7 @@ export default function ImageConverter() {
     <div className="grid grid-cols-[3fr_7fr] gap-4 flex-1 min-h-0 relative z-10">
 
       {/* ===== 옵션 ===== */}
-      <section className="bg-black/20 border border-white/5 rounded-2xl p-4 flex flex-col min-h-0">
+      <section className="bg-well border border-line rounded-2xl p-4 flex flex-col min-h-0">
         <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-3 flex items-center gap-2 shrink-0">
           <Sliders className="w-[18px] h-[18px] text-indigo-400" /> 옵션
           <ResetButton onClick={resetOptions} disabled={busy} title="옵션 초기화" />
@@ -252,7 +252,7 @@ export default function ImageConverter() {
                   disabled={busy}
                   className={`px-3 py-2 rounded-lg border transition-all flex items-center justify-between gap-2 no-drag disabled:opacity-50 ${dpi === option.id
                       ? "bg-indigo-500/20 border-indigo-400/30 text-indigo-400 font-semibold shadow-md shadow-indigo-500/15"
-                      : "bg-white/5 border-transparent hover:bg-white/10 text-slate-300 font-medium"
+                      : "bg-fill border-transparent hover:bg-fill-strong text-slate-300 font-medium"
                     }`}
                 >
                   <span className="text-base">{option.label}</span>
@@ -265,7 +265,7 @@ export default function ImageConverter() {
               <button
                 onClick={() => setUppercase(!uppercase)}
                 disabled={busy}
-                className={`w-12 h-6 rounded-full p-1 transition-colors no-drag shrink-0 ${uppercase ? "bg-indigo-500" : "bg-slate-700"}`}
+                className={`w-12 h-6 rounded-full p-1 transition-colors no-drag shrink-0 ${uppercase ? "bg-indigo-500" : "bg-slate-700 light:bg-line-strong"}`}
               >
                 <div className={`w-4 h-4 bg-white rounded-full shadow-md transition-transform ${uppercase ? "translate-x-6" : "translate-x-0"}`} />
               </button>
@@ -301,7 +301,7 @@ export default function ImageConverter() {
       <div className="grid grid-rows-[minmax(0,2fr)_minmax(0,5fr)] gap-4 min-h-0">
 
         {/* ----- 파일 / 폴더 ----- */}
-        <section className="bg-white/[0.03] border border-white/5 rounded-2xl p-4 flex flex-col min-h-0">
+        <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
           <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
             <UploadCloud className="w-[18px] h-[18px] text-indigo-400" /> 파일 / 폴더
             <ResetButton onClick={resetFiles} disabled={busy} title="파일 초기화" />
@@ -317,7 +317,7 @@ export default function ImageConverter() {
                 onClick={() => fileInputRef.current?.click()}
                 className={`flex-1 min-h-[70px] border-2 border-dashed rounded-2xl flex flex-col items-center justify-center text-center px-3 transition-all cursor-pointer no-drag ${dragActive
                     ? "border-indigo-400 bg-indigo-500/10"
-                    : "border-white/10 hover:border-white/20 hover:bg-white/[0.03]"
+                    : "border-line-strong hover:border-ink/20 hover:bg-ink/[0.03]"
                   }`}
               >
                 <input
@@ -331,7 +331,7 @@ export default function ImageConverter() {
                   className="hidden"
                 />
                 <UploadCloud className="w-7 h-7 text-indigo-400 mb-1.5" />
-                <p className="text-white text-sm font-medium">폴더/파일 첨부</p>
+                <p className="text-ink text-sm font-medium">폴더/파일 첨부</p>
                 <p className="text-slate-500 text-[13px] mt-0.5">PNG · GIF · TIFF · SVG · WMF · WEBP 등</p>
               </div>
             ) : (
@@ -369,7 +369,7 @@ export default function ImageConverter() {
         </section>
 
         {/* ----- 진행 및 결과 ----- */}
-        <section className="bg-white/[0.03] border border-white/5 rounded-2xl p-4 flex flex-col min-h-0">
+        <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
           <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
             <Terminal className="w-[18px] h-[18px] text-indigo-400" /> 진행 및 결과
             <ResetButton onClick={resetResult} disabled={busy} title="결과 초기화" />
@@ -381,7 +381,7 @@ export default function ImageConverter() {
               <div className="flex items-center gap-4">
                 <div className="relative w-20 h-20">
                   <svg className="w-full h-full transform -rotate-90">
-                    <circle cx="40" cy="40" r={R} className="stroke-white/10" strokeWidth="6" fill="transparent" />
+                    <circle cx="40" cy="40" r={R} className="stroke-ink/10" strokeWidth="6" fill="transparent" />
                     <circle cx="40" cy="40" r={R} className="stroke-amber-400" strokeWidth="6" fill="transparent" strokeDasharray={C} strokeDashoffset={C * (1 - donePct / 100)} strokeLinecap="round" />
                   </svg>
                   <div className="absolute inset-0 flex items-center justify-center font-bold text-lg">{donePct}%</div>

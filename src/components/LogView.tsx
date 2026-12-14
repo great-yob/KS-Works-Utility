@@ -52,7 +52,7 @@ const SUCCESS: Record<Accent, { tag: string; chip: string }> = {
 };
 
 const STYLES: Record<Exclude<LogTone, "success">, { row: string; tag: string; chip: string }> = {
-  info: { row: "text-slate-200", tag: "text-slate-400", chip: "bg-white/10 ring-white/15" },
+  info: { row: "text-slate-200", tag: "text-slate-400", chip: "bg-fill-strong ring-ink/15" },
   size: { row: "text-slate-200", tag: "text-amber-300", chip: "bg-amber-400/20 ring-amber-400/30" },
   rotate: { row: "text-slate-200", tag: "text-violet-300", chip: "bg-violet-400/20 ring-violet-400/30" },
   layout: { row: "text-slate-200", tag: "text-sky-300", chip: "bg-sky-400/20 ring-sky-400/30" },
@@ -72,7 +72,7 @@ const style = (tone: LogTone, accent: Accent) =>
   tone === "success" ? { row: "text-slate-200", ...SUCCESS[accent] } : STYLES[tone];
 
 export const CHIP_BASE =
-  "shrink-0 inline-block px-2 rounded-full ring-1 text-xs leading-[20px] tabular-nums text-white whitespace-nowrap";
+  "shrink-0 inline-block px-2 rounded-full ring-1 text-xs leading-[20px] tabular-nums text-ink whitespace-nowrap";
 
 const isProblem = (e: LogEntry) => e.tone === "fail" || e.tone === "warn";
 
@@ -115,9 +115,9 @@ export default function LogView({
     `flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[13px] font-semibold ring-1 transition-colors no-drag`;
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-black/30 border border-white/5 rounded-xl overflow-hidden">
+    <div className="flex-1 min-h-0 flex flex-col bg-shade/30 border border-line rounded-xl overflow-hidden">
       {entries.length > 0 && (
-        <div className="shrink-0 flex items-center gap-2 px-3 py-1.5 border-b border-white/5 bg-white/[0.02]">
+        <div className="shrink-0 flex items-center gap-2 px-3 py-1.5 border-b border-line bg-ink/[0.02]">
           {fails > 0 && (
             <button
               onClick={() => setProblemsOnly((v) => !v)}
@@ -151,7 +151,7 @@ export default function LogView({
             {problemsOnly && (
               <button
                 onClick={() => setProblemsOnly(false)}
-                className="px-2.5 py-0.5 rounded-full text-[13px] bg-white/10 hover:bg-white/15 text-slate-200 no-drag"
+                className="px-2.5 py-0.5 rounded-full text-[13px] bg-fill-strong hover:bg-ink/15 text-slate-200 no-drag"
               >
                 전체 보기
               </button>
@@ -161,7 +161,7 @@ export default function LogView({
                 onClick={() => setShowDetail((v) => !v)}
                 title="그림마다의 처리 내역 등 세부 줄"
                 className={`flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[13px] no-drag transition-colors ${
-                  showDetail ? "bg-white/20 text-white" : "bg-white/5 hover:bg-white/10 text-slate-300"
+                  showDetail ? "bg-ink/20 text-ink" : "bg-fill hover:bg-fill-strong text-slate-300"
                 }`}
               >
                 <ListFilter className="w-4 h-4" />

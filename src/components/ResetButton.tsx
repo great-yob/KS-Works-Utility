@@ -17,7 +17,7 @@ export default function ResetButton({
       onClick={onClick}
       disabled={disabled}
       title={title}
-      className={`${className} shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-[13px] font-medium tracking-normal text-slate-400 hover:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors no-drag`}
+      className={`${className} shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg bg-fill hover:bg-fill-strong text-[13px] font-medium tracking-normal text-slate-400 hover:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors no-drag`}
     >
       <RotateCcw className="w-4 h-4" /> 초기화
     </button>
