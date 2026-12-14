@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   // Manually trigger an update check (also runs automatically on launch).
   checkForUpdate: () => ipcRenderer.invoke('update:check'),
+  // The most recent status (for a page that subscribed after it was sent).
+  getUpdateStatus: () => ipcRenderer.invoke('update:last'),
   // Quit and install a downloaded update immediately.
   installUpdate: () => ipcRenderer.invoke('update:install'),
 });

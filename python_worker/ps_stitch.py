@@ -241,6 +241,58 @@ def _units(page: bytes):
         yield u
 
 
+def _span(u) -> tuple:
+    """띠 하나가 PS에서 차지하는 범위 — 잘라내기로 감쌌으면 그것까지."""
+    return (u["wstart"], u["wend"]) if "wrap" in u else (u["start"], u["end"])
+
+
+def _clip(g):
+    """합친 그림을 감쌀 잘라내기: None = 없음, (x, y, w, h), False = 이 묶음은 한 그림으로 못 합침.
+
+    * 모든 띠가 감싸였고 잘라내기가 좌우 같고 위아래로 이어짐 → 그 합(쪽 밖으로 크게 나간 그림).
+    * 일부만 감싸임(2026-12-15 — 쪽 전체 배경 그림: 쪽 위로 12 단위 나간 첫 띠만 `: 0 0 9165 1764 rc`로
+      감싸이고 나머지는 그대로라, 예전 규칙은 첫 띠를 떼고 6개만 합쳐 이음매가 하나 남았다): 감싼 잘라내기가
+      띠의 폭을 다 덮고, 묶음 바깥쪽 끝(첫 띠의 위·끝 띠의 아래)만 자를 때만 — 합친 그림 하나를 첫 띠의
+      잘린 위부터 끝 띠의 잘린 아래까지로 감싸면 보이는 곳이 띠마다 그대로다."""
+    wr = [u for u in g if "wrap" in u]
+    if not wr:
+        return None
+    if len(wr) == len(g) and all(u["wrap"][0] == p["wrap"][0] and u["wrap"][2] == p["wrap"][2]
+                                 and u["wrap"][1] == p["wrap"][1] + p["wrap"][3] for p, u in zip(g, g[1:])):
+        wx, wy, ww, _ = g[0]["wrap"]
+        return (wx, wy, ww, sum(u["wrap"][3] for u in g))
+    last = len(g) - 1
+    for k, u in enumerate(g):
+        if "wrap" not in u:
+            continue
+        wx, wy, ww, wh = u["wrap"]
+        top, bottom = u["y"], u["y"] + u["dh"]
+        if not (wx <= u["x"] and wx + ww >= u["x"] + u["dw"]):
+            return False                                    # 좌우를 자름 — 다른 띠까지 자르게 됨
+        if not (wy < bottom and wy + wh > top):
+            return False
+        if wy > top and k != 0:
+            return False                                    # 위를 자르는 건 첫 띠만
+        if wy + wh < bottom and k != last:
+            return False                                    # 아래를 자르는 건 끝 띠만
+    u0, ul = g[0], g[-1]
+    top = max(u0["y"], u0["wrap"][1]) if "wrap" in u0 else u0["y"]
+    bottom = ul["y"] + ul["dh"]
+    if "wrap" in ul:
+        bottom = min(bottom, ul["wrap"][1] + ul["wrap"][3])
+    return (u0["x"], top, u0["dw"], bottom - top)
+
+
+def _banded(g) -> bool:
+    """한글 2010 띠 나누기 표식: 띠 높이가 같고(끝만 같거나 작음) 띠 수 = 올림(폭 × 높이 × 3 ÷ 3 MiB)."""
+    if len(g) < 2:
+        return False
+    H = sum(u["ih"] for u in g)
+    first = g[0]["ih"]
+    return (first >= 8 and all(u["ih"] == first for u in g[:-1]) and g[-1]["ih"] <= first
+            and len(g) == math.ceil(g[0]["iw"] * 3 * H / BAND_BYTES))
+
+
 def _groups(page: bytes):
     """한글 2010이 한 그림을 나눈 띠 묶음들."""
     found, cur = [], []
@@ -248,12 +300,7 @@ def _groups(page: bytes):
         if cur:
             p = cur[-1]
             same = (u["iw"] == p["iw"] and u["dw"] == p["dw"] and u["x"] == p["x"] and u["y"] == p["y"] + p["dh"])
-            plain = ("wrap" not in p and "wrap" not in u and not page[p["end"]:u["start"]].strip())
-            wrapped = ("wrap" in p and "wrap" in u and all("wrap" in q for q in cur)
-                       and not page[p["wend"]:u["wstart"]].strip()
-                       and u["wrap"][0] == p["wrap"][0] and u["wrap"][2] == p["wrap"][2]
-                       and u["wrap"][1] == p["wrap"][1] + p["wrap"][3])
-            if same and (plain or wrapped):
+            if same and not page[_span(p)[1]:_span(u)[0]].strip():
                 cur.append(u)
                 continue
             found.append(cur)
@@ -261,14 +308,19 @@ def _groups(page: bytes):
     if cur:
         found.append(cur)
     out = []
-    for g in found:
-        if len(g) < 2:
-            continue
-        H = sum(u["ih"] for u in g)
-        first = g[0]["ih"]
-        if (first >= 8 and all(u["ih"] == first for u in g[:-1]) and g[-1]["ih"] <= first
-                and len(g) == math.ceil(g[0]["iw"] * 3 * H / BAND_BYTES)):        # 2010 띠 나누기 표식
-            out.append(g)
+    for run in found:
+        if _clip(run) is not False:
+            parts = [run]
+        else:                       # 한 그림으로 감쌀 수 없음 — 감싼 것/안 감싼 것끼리 나눠서(예전 규칙)
+            parts, piece = [], [run[0]]
+            for u in run[1:]:
+                if ("wrap" in u) == ("wrap" in piece[-1]):
+                    piece.append(u)
+                else:
+                    parts.append(piece)
+                    piece = [u]
+            parts.append(piece)
+        out += [g for g in parts if _clip(g) is not False and _banded(g)]
     return out
 
 
@@ -448,12 +500,10 @@ def _jpeg_pays(im) -> bool:
 def _replace(page: bytes, g, jpeg: bool = True) -> list:
     """묶음을 바꿀 (시작, 끝, 새 내용)."""
     blob, to_jpeg = _merged_unit(page, g)
-    if all("wrap" in u for u in g):
-        wx, wy, ww, _ = g[0]["wrap"]
-        wh = sum(u["wrap"][3] for u in g)
-        start, end, blob = g[0]["wstart"], g[-1]["wend"], b": %d %d %d %d rc " % (wx, wy, ww, wh) + blob + b"\r\n;"
-    else:
-        start, end = g[0]["start"], g[-1]["end"]
+    clip = _clip(g)
+    start, end = _span(g[0])[0], _span(g[-1])[1]
+    if clip:
+        blob = b": %d %d %d %d rc " % clip + blob + b"\r\n;"
     if jpeg and to_jpeg:
         blob = _JPEG_ON + blob + _JPEG_OFF
     return [start, end, blob], bool(jpeg and to_jpeg)

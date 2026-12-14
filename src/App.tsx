@@ -2,7 +2,7 @@ import { BrowserRouter, NavLink, useRoutes } from "react-router-dom";
 import { X, Minus } from "lucide-react";
 import { modules } from "./modules/registry";
 import type { AccentColor } from "./modules/types";
-import UpdateNotice from "./components/UpdateNotice";
+import { useUpdate, UpdateModal, UpdatePill } from "./components/UpdateNotice";
 import logo from "./assets/logo.png";
 
 // Routes derived from the registry. useRoutes (vs <Routes>) is the idiomatic way
@@ -42,6 +42,7 @@ const ACCENT_ACTIVE: Record<AccentColor, string> = {
 const INACTIVE = "text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]";
 
 export default function App() {
+  const update = useUpdate();
   return (
     <BrowserRouter>
       <div className="h-screen bg-[#13161d] text-slate-200 font-sans selection:bg-blue-500/30 overflow-hidden flex flex-row rounded-2xl brightness-125">
@@ -84,8 +85,8 @@ export default function App() {
             })}
           </div>
 
-          {/* Auto-update status (visible only when an update is in progress) */}
-          <UpdateNotice />
+          {/* Auto-update reminder while the update dialog is closed */}
+          <UpdatePill u={update} />
 
           <div className="px-4 mt-auto">
             <div className="text-[13px] text-slate-500">© kim daekyung</div>
@@ -121,6 +122,9 @@ export default function App() {
             <PortalRoutes />
           </div>
         </div>
+
+        {/* Auto-update dialog — inside the root so it gets its rounded corners and brightness */}
+        <UpdateModal u={update} />
       </div>
     </BrowserRouter>
   );

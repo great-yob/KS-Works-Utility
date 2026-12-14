@@ -51,29 +51,61 @@ function setupAutoUpdater(win: BrowserWindow) {
   };
   logUpdate(`updater started, current version=${app.getVersion()} packaged=${app.isPackaged}`);
 
+  // The last status is kept so a renderer that (re)loads later can ask for it.
+  let last: Record<string, unknown> | null = null;
+  let pending = '';
+  let notes = '';
   const send = (payload: Record<string, unknown>) => {
+    last = payload;
     if (!win.isDestroyed()) win.webContents.send('update:status', payload);
+  };
+  // GitHub release body (HTML) → plain lines for the update dialog.
+  const notesOf = (info: { releaseNotes?: unknown }) => {
+    const raw = info.releaseNotes;
+    const html = typeof raw === 'string' ? raw
+      : Array.isArray(raw) ? raw.map((n: any) => String(n?.note ?? '')).join('\n') : '';
+    return html
+      .replace(/<\/(li|p|div|h\d)>|<br\s*\/?>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+      .split('\n').map((l) => l.replace(/^\s*[-*•]\s*/, '').trim()).filter(Boolean)
+      .slice(0, 8).join('\n');
   };
 
   autoUpdater.on('checking-for-update', () => { logUpdate('checking-for-update'); send({ state: 'checking' }); });
-  autoUpdater.on('update-available', (info) => { logUpdate('update-available ' + info.version); send({ state: 'available', version: info.version }); });
+  autoUpdater.on('update-available', (info) => {
+    logUpdate('update-available ' + info.version);
+    pending = info.version; notes = notesOf(info);
+    send({ state: 'available', version: pending, current: app.getVersion(), notes });
+  });
   autoUpdater.on('update-not-available', () => { logUpdate('update-not-available'); send({ state: 'none' }); });
-  autoUpdater.on('download-progress', (p) => send({ state: 'downloading', percent: Math.round(p.percent) }));
-  autoUpdater.on('update-downloaded', (info) => { logUpdate('update-downloaded ' + info.version); send({ state: 'downloaded', version: info.version }); });
-  autoUpdater.on('error', (err) => { logUpdate('error ' + String(err?.message || err)); send({ state: 'error', message: String(err?.message || err) }); });
+  autoUpdater.on('download-progress', (p) => send({
+    state: 'downloading', version: pending, current: app.getVersion(), notes,
+    percent: Math.floor(p.percent), transferred: p.transferred, total: p.total, bytesPerSecond: p.bytesPerSecond,
+  }));
+  autoUpdater.on('update-downloaded', (info) => {
+    logUpdate('update-downloaded ' + info.version);
+    send({ state: 'downloaded', version: info.version, current: app.getVersion(), notes: notes || notesOf(info) });
+  });
+  autoUpdater.on('error', (err) => { logUpdate('error ' + String(err?.message || err)); send({ state: 'error', message: String(err?.message || err), version: pending }); });
 
   // Renderer-initiated actions.
   ipcMain.handle('update:check', () => autoUpdater.checkForUpdates().catch((e) => {
     console.error('Update check failed:', e);
   }));
-  ipcMain.handle('update:install', () => autoUpdater.quitAndInstall());
+  ipcMain.handle('update:install', () => { logUpdate('install requested by user'); autoUpdater.quitAndInstall(); });
+  ipcMain.handle('update:last', () => last);
 
   // Auto-update only makes sense for a packaged build pulling from GitHub Releases.
   if (!app.isPackaged) return;
 
+  // First check once the page can receive status events (handlers above are already
+  // registered, so the page may ask for the last status at any time).
   const check = () => autoUpdater.checkForUpdates().catch((e) => console.error('Update check failed:', e));
-  check();
-  setInterval(check, UPDATE_POLL_MS);
+  win.webContents.once('did-finish-load', () => {
+    check();
+    setInterval(check, UPDATE_POLL_MS);
+  });
 }
 
 async function createWindow() {
@@ -105,10 +137,9 @@ async function createWindow() {
       }
     });
 
+    // Updater IPC first, then the page (the first check waits for did-finish-load).
+    setupAutoUpdater(win);
     win.loadURL(`http://localhost:${port}`);
-
-    // Kick off the updater once the page is ready to receive status events.
-    win.webContents.once('did-finish-load', () => setupAutoUpdater(win));
   } catch (error) {
     console.error("Failed to start server or create window:", error);
   }

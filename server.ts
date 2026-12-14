@@ -443,7 +443,20 @@ app.post("/api/image/convert-batch", async (req, res) => {
 
 app.post("/api/close", (req, res) => {
   res.json({ success: true });
-  setTimeout(() => process.exit(0), 100);
+  setTimeout(() => {
+    // Inside Electron quit through the app, not process.exit: electron-updater
+    // installs a downloaded update on the app's quit event (autoInstallOnAppQuit),
+    // which process.exit skips — the X button used to leave staff on the old version.
+    if (process.versions.electron) {
+      try {
+        require("electron").app.quit();
+        return;
+      } catch (e) {
+        console.error(e);
+      }
+    }
+    process.exit(0);
+  }, 100);
 });
 
 app.post("/api/minimize", (req, res) => {
