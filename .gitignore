@@ -26,6 +26,7 @@ npm-debug.log*
 # OS / editor / local tool state
 .DS_Store
 Thumbs.db
+desktop.ini
 .claude/settings.local.json
 .antigravity/
 
