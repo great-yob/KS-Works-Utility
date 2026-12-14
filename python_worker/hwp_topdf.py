@@ -39,7 +39,7 @@ KS-AutoCover의 topdf.py(완성 표지 → PDF, 2026-11-30 ~ 12-02 한글 2010 +
 명령:
   hwp_worker.exe --pdf-info <job.json>   {}                                         → pdfInfo
   hwp_worker.exe --pdf      <job.json>   {"files", "version", "font", "cancelFile"}
-                                         → engine/fontMode/pages/printing/printed/stitch/file/done
+                                         → engine/fontMode/pages/printing/printed/stitching/stitch/file/done
   hwp_worker.exe --pdf-cleanup <job.json> {"files"}  강제 종료 뒤 정리(트루타입 옵션 되돌림 + 예전 방식의 경로 항목) → cleanup
 """
 
@@ -812,10 +812,17 @@ class _Distiller(threading.Thread):
             except Exception:
                 pass
 
+    STITCH_TRIES = 3                    # 확인에 실패한 그림을 빼고 다시 합치는 횟수(첫 시도 포함)
+
     def _stitch(self, dist, r, pdf: str) -> str:
         """한글 2010이 띠로 나눠 PDF에서 찢어진 그림만 PS에서 한 장으로 합쳐 다시 변환한다(ps_stitch).
-        찢어진 그림이 없으면 아무것도 하지 않는다. 합친 PDF가 확인을 통과하면 그것을, 아니면(또는 어떤
-        오류든) 1차 PDF를 그대로 돌려준다 — 합치기 전과 같은 결과."""
+        찢어진 그림이 없으면 아무것도 하지 않는다. 실패는 그림 단위로 건너뛴다(2026-12-14 — 예전엔 한 장이
+        확인에 실패하면 그 문서의 합친 그림 전체를 버렸다: 194쪽 문서에서 멀쩡한 18장까지):
+          * 합치다 오류가 난 그림 → 그 그림만 빼고 계속.
+          * 확인에서 문제가 된 그림 → 그 그림을 빼고 다시 합쳐 다시 변환(STITCH_TRIES번까지).
+          * Distiller가 합친 PS를 변환하지 못함 → JPEG 없이 한 번 더, 그래도 안 되면 1차 PDF.
+          * 문서 전체 문제(쪽 수가 바뀜, 합치지 않은 쪽이 바뀜)나 그 밖의 오류 → 1차 PDF.
+        빠진 그림은 1차 PDF 그대로(찢어진 채) 남고 파일은 늘 만들어진다."""
         b = self.batch
         base = os.path.splitext(r.ps)[0]
         out_ps, out_pdf = base + STITCH_SUFFIX + ".ps", base + STITCH_SUFFIX + ".pdf"
@@ -823,29 +830,71 @@ class _Distiller(threading.Thread):
         def beat():                                 # 합치는 동안 Distiller 멈춤 감시가 걸리지 않게
             b.dist_since = time.monotonic()
 
+        last = [0.0, ""]
+
+        def step(what, done=0, total=0):            # 화면: 찾는 중 n/N쪽 → 합치는 중 n/N장 → 다시 변환 → 확인
+            now = time.monotonic()
+            if what == last[1] and done not in (0, total) and now - last[0] < 0.3:
+                return
+            last[0], last[1] = now, what
+            emit("stitching", index=r.index, step=what, done=done, total=total)
+
+        skipped = {}                                # key → (쪽 0부터, 이유) — 찢어진 채로 둔 그림
+        merged, result, fatal, jpeg = [], pdf, "", True
         try:
             import ps_stitch
-            merged = ps_stitch.stitch(r.ps, pdf, out_ps, beat)
-        except Exception as e:
-            emit("stitch", index=r.index, ok=False, groups=0, pieces=0,
-                 message=f"찢어진 그림을 찾지 못했습니다 — {type(e).__name__}: {e}")
-            return pdf
-        if not merged:
-            return pdf
-        groups, pieces = len(merged), sum(t["pieces"] for t in merged)
-        pages = sorted({t["page"] + 1 for t in merged})
-        reason = ""
-        try:
-            beat()
-            if not (dist.FileToPDF(out_ps, out_pdf, b.settings or "") == 1 and pdf_finished(out_pdf)):
-                reason = distiller_error(base + STITCH_SUFFIX + ".log") or "Acrobat Distiller가 PDF를 만들지 못했습니다"
-            else:
+            tries = 0
+            while tries < self.STITCH_TRIES:
+                tries += 1
+                failed = []
+                merged = ps_stitch.stitch(r.ps, pdf, out_ps, beat, step, jpeg=jpeg,
+                                          skip=set(skipped), failed=failed)
+                for f in failed:
+                    skipped[f["key"]] = (f["page"], f["reason"])
+                if not merged:
+                    break                           # 합칠 것이 없음(처음부터 없거나 모두 건너뜀)
                 beat()
-                reason = ps_stitch.verify(pdf, out_pdf, merged)
+                step("distill")
+                _remove(out_pdf)
+                if not (dist.FileToPDF(out_ps, out_pdf, b.settings or "") == 1 and pdf_finished(out_pdf)):
+                    why = distiller_error(base + STITCH_SUFFIX + ".log") or "Acrobat Distiller가 PDF를 만들지 못했습니다"
+                    if jpeg:                        # JPEG 설정 바꾸기가 원인일 수도 — 없이 한 번 더
+                        jpeg = False
+                        continue
+                    fatal = why
+                    break
+                beat()
+                step("verify")
+                fatal, bad = ps_stitch.check(pdf, out_pdf, merged)
+                if fatal:
+                    break
+                if not bad:
+                    result = out_pdf
+                    break
+                pages_of = {t["key"]: t["page"] for t in merged}
+                for key, why in bad.items():
+                    skipped[key] = (pages_of.get(key, key[0]), why)
+            else:
+                fatal = fatal or "다시 합쳐도 확인에 실패"
         except Exception as e:
-            reason = f"{type(e).__name__}: {e}"
-        emit("stitch", index=r.index, ok=not reason, groups=groups, pieces=pieces, pages=pages, message=reason)
-        return pdf if reason else out_pdf
+            fatal = f"{type(e).__name__}: {e}"
+        if result == pdf:                           # 1차 PDF 그대로 — 찢어진 그림 모두 그대로 남음
+            for t in merged:
+                skipped.setdefault(t["key"], (t["page"], ""))
+            merged = []
+        if not merged and not skipped and not fatal:
+            return pdf                              # 찢어진 그림 없음
+        groups, pieces = len(merged), sum(t["pieces"] for t in merged)
+        reasons = []
+        for _, why in skipped.values():
+            if why and why not in reasons:
+                reasons.append(why)
+        emit("stitch", index=r.index, ok=bool(merged) and not fatal, groups=groups, pieces=pieces,
+             pages=sorted({t["page"] + 1 for t in merged}),
+             jpeg=sum(1 for t in merged if t.get("jpeg")),
+             skipped=len(skipped), skippedPages=sorted({pg + 1 for pg, _ in skipped.values()}),
+             message=fatal or "; ".join(reasons[:3]))
+        return result
 
     @staticmethod
     def _clean(r):
@@ -1717,7 +1766,7 @@ def run_pdf(job: dict) -> int:
         if fm.ok:
             results = convert_many(files, engine, cancel_file)
     if fm.restore_failed:
-        emit("warn", message="Adobe PDF 인쇄 기본 설정(트루타입 옵션)을 되돌리지 못했습니다 — 다음 변환 때 다시 되돌립니다")
+        emit("warn", message="Adobe PDF 트루타입 옵션을 원래대로 되돌리지 못함 — 다음 변환 때 되돌림")
     # 우리가 직접 띄운 한글이 남았으면 정리(사용자가 연 한글은 부모가 이 프로세스가 아니다)
     for pid, (name, parent) in _processes().items():
         if name == "hwp.exe" and parent == me:

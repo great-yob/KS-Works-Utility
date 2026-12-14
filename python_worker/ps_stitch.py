@@ -14,6 +14,7 @@
 
 합치는 방법: 띠의 데이터(ASCII85 + RunLength)를 풀어 세로로 잇는다. 모든 띠가 팔레트/흑백이고 합친 색이
 256색 이하면 색 번호를 공통 팔레트로 바꿔 끼운 8비트 팔레트 그림 하나(무손실), 아니면 24비트 그림 하나.
+합친 데이터는 Flate(zlib)로 압축해 쓴다(`_FLATE_SOURCE` — PS 크기·두 번째 Distiller 시간을 줄이려고).
 위치·크기는 띠들이 차지하던 영역 그대로(첫 띠의 x·y, 높이 = 띠 높이의 합). 띠마다 감싼 잘라내기
 (`: x y w h rc … ;`)가 있으면 그것도 하나로 합친다. 형식이 조금이라도 다르면(회전, 투명색, 다른 데이터
 인코딩, 띠 크기 규칙과 다른 묶음 …) 그 묶음은 건드리지 않는다.
@@ -26,6 +27,7 @@ Distiller가 JPEG를 고르면 그 설정의 JPEG). PDF 판독은 pypdfium2(PDFi
 import base64
 import math
 import re
+import zlib
 
 BAND_BYTES = 3 * 2 ** 20        # 한글 2010의 띠 하나(24비트 기준) 상한
 TOLERANCE = 3.0                 # pt — PS 좌표(1200dpi)에서 옮긴 사각형과 PDF 그림 위치 비교 여유
@@ -33,7 +35,8 @@ PAGE_MARK = b"%%Page: "
 
 # 그림 한 장(띠 하나)의 머리: `iw ih bpc 0 dw dh x y polarity smooth proc [maskcolor] mask? \n X`
 # polarity·smooth·mask? = F, proc = 3(ASCII85 + RunLength) 만 다룬다.
-_HDR = re.compile(rb"(\d+) (\d+) (\d+) 0 (\d+) (\d+) (-?\d+) (-?\d+) F F 3 \[([\d ]*)\] F[ \t]*\r?\nX\r?\n")
+_HDR_KEY = b" F F 3 ["            # 머리의 고정 부분 — ASCII85 데이터엔 공백이 없어 데이터 안에선 나올 수 없다
+_HDR = re.compile(rb"(?<![\d-])(\d+) (\d+) (\d+) 0 (\d+) (\d+) (-?\d+) (-?\d+) F F 3 \[([\d ]*)\] F[ \t]*\r?\nX\r?\n")
 _LUT = re.compile(rb"<([0-9A-Fa-f\s]+)>\s*doclutimage\s*")
 _RGB = re.compile(rb"doNimage\s*")
 _MASK_OP = re.compile(rb"([\d.]+) ([\d.]+) ([\d.]+) 1 Y\s*")
@@ -50,30 +53,84 @@ class StitchError(Exception):
 # 데이터 인코딩
 # ─────────────────────────────────────────
 
-def _rl_decode(b: bytes) -> bytes:
-    out, i, n = bytearray(), 0, len(b)
-    while i < n:
-        c = b[i]
-        i += 1
-        if c == 128:
-            break
-        if c < 128:
-            out += b[i:i + c + 1]
-            i += c + 1
-        else:
-            out += bytes((b[i],)) * (257 - c)
-            i += 1
-    return bytes(out)
+# 속도(2026-12-10, 130쪽 · 그림 40여 장이 2362×4199인 문서에서 10분 넘게 걸림): 표준 base64.a85decode/
+# a85encode는 바이트마다 도는 파이썬이라 30 MB에 7.1 s / 2.7 s. numpy로 5글자 묶음을 한꺼번에 계산하면
+# 0.17 s / 0.22 s(결과 바이트 동일 — 시험으로 확인). RunLength 풀기는 Pillow의 packbits(같은 규칙: 0–127
+# 리터럴, 129–255 반복, 128은 PS에선 끝 · PackBits에선 건너뜀 — 필요한 길이만큼 채우면 멈추므로 같다).
+# 단 Pillow packbits는 줄 경계를 넘는 반복을 못 다뤄 한 줄짜리 그림으로 푼다. numpy는 Pillow와 함께 이미
+# 워커 exe에 들어 있다; 없으면 표준 함수로(느리지만 결과 같음).
+try:
+    import numpy as _np
+except Exception:                                   # pragma: no cover
+    _np = None
+
+_WS = b" \t\r\n\f\v\x00"
+_A85_STEP = 5 << 20                                  # 한 번에 계산할 글자 수(5의 배수) — 32비트 메모리 아끼기
 
 
-def _rl_literal(b: bytes) -> bytes:
-    """RunLength 인코딩 — 128바이트 리터럴 묶음만(빠름; 압축은 Distiller가 다시 한다)."""
-    parts = [bytes((len(b[i:i + 128]) - 1,)) + b[i:i + 128] for i in range(0, len(b), 128)]
-    return b"".join(parts) + b"\x80"
+def _a85_decode(s: bytes) -> bytes:
+    s = s.translate(None, _WS)
+    if s.endswith(b"~>"):
+        s = s[:-2]
+    if b"z" in s:
+        s = s.replace(b"z", b"!!!!!")
+    if _np is None:
+        return base64.a85decode(s)
+    n = len(s) // 5 * 5
+    out = []
+    for i in range(0, n, _A85_STEP):
+        a = _np.frombuffer(s, _np.uint8, count=min(_A85_STEP, n - i), offset=i).reshape(-1, 5)
+        if a.min() < 33 or a.max() > 117:
+            raise StitchError("ASCII85 데이터가 아님")
+        v = a[:, 0].astype(_np.uint32) - 33
+        for k in range(1, 5):
+            v = v * 85 + (a[:, k] - 33)
+        out.append(v.astype(">u4").tobytes())
+    if n < len(s):
+        out.append(base64.a85decode(s[n:]))
+    return b"".join(out)
 
 
-def _a85(b: bytes) -> bytes:
-    return base64.a85encode(b, wrapcol=76) + b"~>"
+def _rl_decode(b: bytes, need: int) -> bytes:
+    """RunLength 데이터에서 need 바이트."""
+    if need <= 0:
+        return b""
+    from PIL import Image
+    try:
+        return Image.frombytes("L", (need, 1), b, "packbits", "L").tobytes()
+    except ValueError:
+        raise StitchError("그림 데이터 길이가 맞지 않음")
+
+
+# 합친 그림의 데이터는 Flate로(한글 2010의 RunLength 그대로면 띠 데이터를 그대로 늘어놓은 셈이라 1.2 GB
+# PS가 3.7 GB가 되어 두 번째 Distiller가 그만큼 오래 걸렸다). X가 정해 둔 데이터 읽기 절차 /s
+# (setup2asciiproc = currentfile/ASCII85Decode filter/RunLengthDecode filter)를 이 그림에서만 FlateDecode로
+# 바꾼다 — doNimage/doclutimage가 /DataSource s 로 읽을 때 쓰이고, Z(im_save restore)가 원래대로 돌린다.
+# Distiller는 풀어 낸 화소로 압축을 다시 고르므로 결과 PDF는 같다(검증: verify + 화소 비교).
+_FLATE_SOURCE = b"/s{currentfile/ASCII85Decode filter/FlateDecode filter}def\r\n"
+
+
+def _flate(body: bytes) -> bytes:
+    return _a85(zlib.compress(body, 1))
+
+
+def _a85(b: bytes, col: int = 76) -> bytes:
+    if _np is None:
+        return base64.a85encode(b, wrapcol=col) + b"~>"
+    n = len(b) // 4 * 4
+    w = _np.frombuffer(b, ">u4", count=n // 4).astype(_np.uint32)
+    d = _np.empty((len(w), 5), _np.uint8)
+    for k in range(4, -1, -1):
+        d[:, k] = w % 85 + 33
+        w //= 85
+    del w
+    s = d.tobytes() + (base64.a85encode(b[n:]) if n < len(b) else b"")
+    del d
+    rows = len(s) // col
+    o = _np.empty((rows, col + 1), _np.uint8)
+    o[:, :col] = _np.frombuffer(s, _np.uint8, count=rows * col).reshape(rows, col)
+    o[:, col] = 10
+    return o.tobytes() + s[rows * col:] + b"~>"
 
 
 def _c255(v: bytes) -> int:
@@ -131,9 +188,26 @@ def _mysetup(head: bytes):
     return stack if len(stack) == 6 else None
 
 
+def _headers(page: bytes):
+    """그림 머리들. 쪽 전체에 정규식을 돌리면(그림 데이터가 대부분) 1.2 GB PS에서 37 s — 고정 부분을
+    bytes.find로 찾고 그 둘레만 맞춰 본다(같은 결과, 1 s 안팎)."""
+    j = page.find(_HDR_KEY)
+    while j >= 0:
+        hit = None
+        for m in _HDR.finditer(page, max(0, j - 120), j + 80):
+            if m.start() < j < m.end():
+                hit = m
+                break
+        if hit:
+            yield hit
+            j = page.find(_HDR_KEY, hit.end())
+        else:
+            j = page.find(_HDR_KEY, j + 1)
+
+
 def _units(page: bytes):
     """쪽 안의 그림 한 장(띠 하나)들 — 다룰 수 있는 형태만."""
-    for m in _HDR.finditer(page):
+    for m in _headers(page):
         iw, ih, bpc, dw, dh, x, y = map(int, m.groups()[:7])
         if iw <= 0 or ih <= 0 or dw <= 0 or dh <= 0:
             continue
@@ -215,35 +289,89 @@ def _inside(img, rect) -> bool:
     return L > x0 - TOLERANCE and R < x1 + TOLERANCE and B > y0 - TOLERANCE and T < y1 + TOLERANCE
 
 
+JOIN = 0.5                      # pt — 이어진 조각 사이 틈 허용
+
+
+def _pieces(images, rect, M) -> list:
+    """1차 PDF에서 이 띠 묶음이 남긴 조각들(2개 이상일 때만 찢어진 것).
+
+    '영역 안'만으로 세면 안 된다(2026-12-14, 실제 문서 두 개에서 합치기 전체가 버려짐):
+      * 그림 둘레의 장식 테두리(3 pt 두께의 작은 그림 8개)가 영역 가장자리 3 pt 여유 안에 들어와 조각으로
+        세어졌다 → 이미 한 장인 그림까지 '찢어짐'으로 합치고, 확인에서 '한 장이 아님'으로 실패.
+      * 쪽 밖으로 크게 나간 그림은 영역이 쪽 폭만 해서, 옆에 따로 놓인 그림이 영역 안에 들어왔다.
+    그래서 조각 = 자기 넓이의 절반 이상이 영역과 겹치고, 띠가 쌓이는 방향과 직각인 두 변(세로로 쌓이면
+    왼·오른쪽)이 같으며, 쌓이는 방향으로 틈 없이 이어진 것들 중 가장 긴 줄. Distiller가 보이는 부분만
+    남기므로(잘라내기) 조각의 변이 영역의 변과 같다고 볼 수는 없다."""
+    a, b, c, d = M[:4]
+    vertical = abs(d) >= abs(c)                     # 장치 y(띠가 쌓이는 방향)가 PDF에서 세로인가
+    x0, y0, x1, y1 = rect
+    cand = []
+    for img in images:
+        L, B, R, T = img[:4]
+        area = (R - L) * (T - B)
+        ov = max(0.0, min(R, x1) - max(L, x0)) * max(0.0, min(T, y1) - max(B, y0))
+        if area > 0 and _inside(img, rect) and ov >= 0.5 * area:
+            cand.append(img)
+    rows = {}
+    for img in cand:
+        key = (round(img[0], 1), round(img[2], 1)) if vertical else (round(img[1], 1), round(img[3], 1))
+        rows.setdefault(key, []).append(img)
+    best = []
+    for row in rows.values():
+        lo, hi = (1, 3) if vertical else (0, 2)
+        row.sort(key=lambda t: t[lo])
+        chain = [row[0]]
+        for img in row[1:]:
+            if abs(img[lo] - chain[-1][hi]) <= JOIN:
+                chain.append(img)
+            else:
+                if len(chain) > len(best):
+                    best = chain
+                chain = [img]
+        if len(chain) > len(best):
+            best = chain
+    return best if len(best) >= 2 else []
+
+
+def _same_px(img, t) -> bool:
+    """합친 그림의 화소 수가 조각들을 이은 것과 같은가(해상도 그대로). 띠는 그림의 행 단위라 그림 자신의
+    좌표로는 늘 폭이 같고 높이가 합이다(쪽 방향과 무관). Distiller가 다운샘플한 그림은 조각마다 따로
+    줄일 때와 한 장으로 줄일 때 반올림이 달라(실측 1222 → 1221, 무손실로 합쳐도 같음) 폭 1화소, 높이
+    조각 수 − 1 화소까지는 같은 것으로 본다."""
+    parts = t["parts"]
+    return abs(img[4] - parts[0][4]) <= 1 and abs(img[5] - sum(p[5] for p in parts)) <= max(1, len(parts) - 1)
+
+
+def _box(images) -> tuple:
+    return (min(t[0] for t in images), min(t[1] for t in images), max(t[2] for t in images), max(t[3] for t in images))
+
+
+def _near(img, box) -> bool:
+    return all(abs(img[k] - box[k]) <= TOLERANCE for k in range(4))
+
+
 # ─────────────────────────────────────────
 # 합치기
 # ─────────────────────────────────────────
 
 def _decode(page: bytes, u):
-    raw = _rl_decode(base64.a85decode(re.sub(rb"\s", b"", page[u["data"][0]:u["data"][1]])))
     iw, ih = u["iw"], u["ih"]
+    need = {"rgb": iw * 3 * ih, "mask": (iw + 7) // 8 * ih}.get(u["kind"]) or (iw * u["bpc"] + 7) // 8 * ih
+    raw = _rl_decode(_a85_decode(page[u["data"][0]:u["data"][1]]), need)
     from PIL import Image
     if u["kind"] == "rgb":
-        need = iw * 3 * ih
-        if len(raw) < need:
-            raise StitchError("그림 데이터 길이가 맞지 않음")
-        return "rgb", Image.frombytes("RGB", (iw, ih), raw[:need])
+        return "rgb", Image.frombytes("RGB", (iw, ih), raw)
     if u["kind"] == "mask":
-        need = (iw + 7) // 8 * ih
-        if len(raw) < need:
-            raise StitchError("그림 데이터 길이가 맞지 않음")
-        bits = Image.frombytes("1", (iw, ih), raw[:need])                   # 0 = 칠함(fg), 1 = 바탕(bg)
+        bits = Image.frombytes("1", (iw, ih), raw)                          # 0 = 칠함(fg), 1 = 바탕(bg)
         idx = bits.convert("L").tobytes().translate(bytes([0]) + bytes(254) + bytes([1]))
         return "idx", idx, [u["fg"], u["bg"]]
     bpc = u["bpc"]
-    need = (iw * bpc + 7) // 8 * ih
-    if len(raw) < need:
-        raise StitchError("그림 데이터 길이가 맞지 않음")
-    im = Image.frombytes("P", (iw, ih), raw[:need], "raw", {8: "P", 4: "P;4", 2: "P;2", 1: "P;1"}[bpc])
+    im = Image.frombytes("P", (iw, ih), raw, "raw", {8: "P", 4: "P;4", 2: "P;2", 1: "P;1"}[bpc])
     return "idx", im.tobytes(), u["pal"]
 
 
-def _merged_unit(page: bytes, g) -> bytes:
+def _merged_unit(page: bytes, g) -> tuple:
+    """(합친 그림의 PS, JPEG로 저장할 그림인가 — 24비트이고 JPEG가 확실히 작을 때만)."""
     from PIL import Image
     iw, u0 = g[0]["iw"], g[0]
     H = sum(u["ih"] for u in g)
@@ -260,8 +388,8 @@ def _merged_unit(page: bytes, g) -> bytes:
             body = b"".join(p[1].translate(bytes(where[c] for c in p[2]) + bytes(256 - len(p[2]))) for p in parts)
             padded = colors + [(0, 0, 0)] * (256 - len(colors))         # 8비트: hival 255 → 팔레트 256칸
             lut = b"\r\n".join(b" ".join(b"%02X%02X%02X" % c for c in padded[i:i + 8]) for i in range(0, 256, 8))
-            return (b": %d %d 8 0 %d %d %d %d F F 3 [ 0 ] F \r\nX\r\n<\r\n%s\r\n>\r\ndoclutimage\r\n%s Z\r\n;"
-                    % (iw, H, u0["dw"], DH, u0["x"], u0["y"], lut, _a85(_rl_literal(body))))
+            return (b": %d %d 8 0 %d %d %d %d F F 3 [ 0 ] F \r\nX\r\n%s<\r\n%s\r\n>\r\ndoclutimage\r\n%s Z\r\n;"
+                    % (iw, H, u0["dw"], DH, u0["x"], u0["y"], _FLATE_SOURCE, lut, _flate(body))), False
     big = Image.new("RGB", (iw, H))
     top = 0
     for u, p in zip(g, parts):
@@ -274,18 +402,61 @@ def _merged_unit(page: bytes, g) -> bytes:
             im = im.convert("RGB")
         big.paste(im, (0, top))
         top += u["ih"]
-    return (b": %d %d 24 0 %d %d %d %d F F 3 [ 0 0 0 ] F \r\nX\r\ndoNimage\r\n%s Z\r\n;"
-            % (iw, H, u0["dw"], DH, u0["x"], u0["y"], _a85(_rl_literal(big.tobytes()))))
+    return (b": %d %d 24 0 %d %d %d %d F F 3 [ 0 0 0 ] F \r\nX\r\n%sdoNimage\r\n%s Z\r\n;"
+            % (iw, H, u0["dw"], DH, u0["x"], u0["y"], _FLATE_SOURCE, _flate(big.tobytes()))), _jpeg_pays(big)
 
 
-def _replace(page: bytes, g) -> list:
+# 합친 24비트 그림만 JPEG로(2026-12-14, 사용자 요청 — 파일 크기). Distiller의 자동 선택은 한글 2010이 보낸
+# 그림 데이터에 무손실 ZIP을 자주 골라(130쪽 문서: 2010 그대로 146 MB, 2007은 45 MB) 합친 그림도 ZIP이 된다.
+# 이 그림 앞에서만 setdistillerparams로 자동 선택을 끄고 DCT(JPEG)를 쓰게 하고, 품질 사전은 자동 선택이
+# JPEG를 고를 때 쓰는 /ColorACSImageDict(경성인쇄용: QFactor 0.15, 색 줄이기 없음)를 그대로 쓴다. 그림이
+# 끝나면 처음 값으로 되돌린다. 다운샘플링 설정은 건드리지 않으므로 화소 수는 그대로다(verify가 확인).
+# 색 압축을 끈 설정(EncodeColorImages false)이면 바꾸지 않고, 설정이 잠겨 있으면(LockDistillerParams)
+# Distiller가 무시하므로 지금까지처럼 자동 선택. 팔레트(8비트) 그림은 JPEG 대상이 아니라 그대로 무손실.
+_JPEG_ON = (b"\r\nuserdict /ksw_dp currentdistillerparams put\r\n"
+            b"userdict /ksw_dp get /EncodeColorImages get { << /AutoFilterColorImages false "
+            b"/ColorImageFilter /DCTEncode /ColorImageDict userdict /ksw_dp get /ColorACSImageDict get >> "
+            b"setdistillerparams } if\r\n")
+_JPEG_OFF = (b"\r\n<< /AutoFilterColorImages userdict /ksw_dp get /AutoFilterColorImages get "
+             b"/ColorImageFilter userdict /ksw_dp get /ColorImageFilter get "
+             b"/ColorImageDict userdict /ksw_dp get /ColorImageDict get >> setdistillerparams\r\n")
+
+
+JPEG_GAIN = 0.6                 # 견본에서 JPEG 크기 / 무손실(zlib) 크기가 이보다 작을 때만 JPEG
+_SAMPLE_ROWS, _SAMPLE_EVERY = 64, 256
+
+
+def _jpeg_pays(im) -> bool:
+    """JPEG가 무손실보다 확실히 작은 그림인가. 글자·선 위주 그림(스캔한 표 등)은 JPEG가 오히려 2–3배 커지고
+    화질만 잃는다(130쪽 문서 실측: 96장 중 41장). 256행마다 64행씩 뽑은 견본을 zlib(1)과 JPEG(품질 90,
+    색 줄이기 없음)로 눌러 본 비율로 판단 — Distiller 결과의 비율과 거의 같았고(0.12↔0.12, 0.45↔0.39),
+    0.6 미만이면 실제로 30% 넘게 작았다(0.34–0.70). 그림 한 장에 0.1 s 안팎."""
+    import io
+    from PIL import Image
+    rows = [im.crop((0, y, im.width, min(im.height, y + _SAMPLE_ROWS))) for y in range(0, im.height, _SAMPLE_EVERY)]
+    sample = Image.new("RGB", (im.width, sum(r.height for r in rows)))
+    y = 0
+    for r in rows:
+        sample.paste(r, (0, y))
+        y += r.height
+    z = len(zlib.compress(sample.tobytes(), 1))
+    buf = io.BytesIO()
+    sample.save(buf, "JPEG", quality=90, subsampling=0)
+    return z > 0 and len(buf.getvalue()) < JPEG_GAIN * z
+
+
+def _replace(page: bytes, g, jpeg: bool = True) -> list:
     """묶음을 바꿀 (시작, 끝, 새 내용)."""
-    blob = _merged_unit(page, g)
+    blob, to_jpeg = _merged_unit(page, g)
     if all("wrap" in u for u in g):
         wx, wy, ww, _ = g[0]["wrap"]
         wh = sum(u["wrap"][3] for u in g)
-        return [g[0]["wstart"], g[-1]["wend"], b": %d %d %d %d rc " % (wx, wy, ww, wh) + blob + b"\r\n;"]
-    return [g[0]["start"], g[-1]["end"], blob]
+        start, end, blob = g[0]["wstart"], g[-1]["wend"], b": %d %d %d %d rc " % (wx, wy, ww, wh) + blob + b"\r\n;"
+    else:
+        start, end = g[0]["start"], g[-1]["end"]
+    if jpeg and to_jpeg:
+        blob = _JPEG_ON + blob + _JPEG_OFF
+    return [start, end, blob], bool(jpeg and to_jpeg)
 
 
 # ─────────────────────────────────────────
@@ -329,13 +500,20 @@ class _Pdf:
 # 바깥에서 쓰는 것
 # ─────────────────────────────────────────
 
-def stitch(ps_path: str, pdf_path: str, out_ps: str, heartbeat=None) -> list:
+def stitch(ps_path: str, pdf_path: str, out_ps: str, heartbeat=None, progress=None, jpeg: bool = True,
+           skip=(), failed=None) -> list:
     """1차 PDF(pdf_path)에서 조각난 2010 띠 묶음만 합친 PS를 out_ps에 쓴다.
-    반환: 합친 묶음 [{page(0부터), rect, strips, pieces, width, height}] — 비었으면 out_ps를 쓰지 않음."""
+    progress(단계, 한 것, 전체): "scan" = 살펴본 쪽 / 쪽 수, "merge" = 합친 그림 / 합칠 그림.
+    skip: 합치지 않을 묶음의 key((쪽, PS 위치) — 앞선 시도에서 확인에 실패한 것).
+    failed: 주면 합치다 오류가 난 묶음을 {key, page, reason}으로 담고 그 묶음만 건너뛴다(없으면 오류를 올림).
+    반환: 합친 묶음 [{key, page(0부터), rect, strips, pieces, parts, box, width, height, jpeg}]
+    — 비었으면 out_ps는 쓰였더라도 쓸모없다."""
     beat = heartbeat or (lambda: None)
+    step = progress or (lambda *a: None)
     pdf = _Pdf(pdf_path)
     try:
         M, torn = None, {}
+        pages = len(pdf)
         for k, seg in enumerate(_segments(ps_path)):
             beat()
             if k == 0:
@@ -344,17 +522,22 @@ def stitch(ps_path: str, pdf_path: str, out_ps: str, heartbeat=None) -> list:
                     return []
                 continue
             i = k - 1
-            if i >= len(pdf):
+            if i >= pages:
                 break
+            step("scan", i + 1, pages)
             for g in _groups(seg):
                 rect = _rect(g, M)
-                n = sum(1 for img in pdf.images(i) if _inside(img, rect))
-                if n >= 2:
-                    torn.setdefault(i, []).append(dict(page=i, start=g[0]["start"], rect=rect, strips=len(g),
-                                                       pieces=n, width=g[0]["iw"], height=sum(u["ih"] for u in g)))
+                parts = _pieces(pdf.images(i), rect, M)
+                if parts and (i, g[0]["start"]) not in skip:
+                    torn.setdefault(i, []).append(dict(key=(i, g[0]["start"]), page=i, start=g[0]["start"],
+                                                       rect=rect, strips=len(g),
+                                                       pieces=len(parts), parts=parts, box=_box(parts),
+                                                       width=g[0]["iw"], height=sum(u["ih"] for u in g)))
         if not torn:
             return []
-        merged = []
+        merged, done = [], 0
+        total = sum(len(v) for v in torn.values())
+        step("merge", 0, total)
         with open(out_ps, "wb") as out:
             for k, seg in enumerate(_segments(ps_path)):
                 beat()
@@ -367,43 +550,78 @@ def stitch(ps_path: str, pdf_path: str, out_ps: str, heartbeat=None) -> list:
                 for g in _groups(seg):
                     t = want.get(g[0]["start"])
                     if t is not None:
-                        edits.append(_replace(seg, g))
+                        try:
+                            edit, t["jpeg"] = _replace(seg, g, jpeg)
+                        except Exception as e:              # 이 그림만 건너뛴다 — 찢어진 채로(1차 그대로)
+                            if failed is None:
+                                raise
+                            failed.append(dict(key=t["key"], page=i, reason=f"{type(e).__name__}: {e}"))
+                            done += 1
+                            continue
+                        edits.append(edit)
                         merged.append(t)
+                        done += 1
                         beat()
+                        step("merge", done, total)
                 pos = 0
                 for s, e, blob in sorted(edits):
                     out.write(seg[pos:s])
                     out.write(blob)
                     pos = e
                 out.write(seg[pos:])
-        if len(merged) != sum(len(v) for v in torn.values()):
+        if done != total:
             raise StitchError("PS를 두 번 읽은 결과가 다름")
         return merged
     finally:
         pdf.close()
 
 
-def verify(first_pdf: str, second_pdf: str, merged: list) -> str:
-    """다시 만든 PDF 확인 — 문제가 있으면 이유(빈 문자열 = 통과).
-    합친 자리마다 그림이 정확히 1장이고, 그 밖의 그림은 모든 쪽에서 1차 PDF와 위치·크기가 같아야 한다."""
+def check(first_pdf: str, second_pdf: str, merged: list):
+    """다시 만든 PDF 확인 → (문서 전체 문제, {key: 그 그림의 문제}). 둘 다 비면 통과.
+    합친 묶음마다 조각들이 있던 자리(조각들을 감싸는 사각형)에 그림이 정확히 1장이고 화소 수가 조각을 이은
+    것과 같아야 하며, 그것을 뺀 나머지 그림은(테두리·옆 그림 포함) 1차 PDF의 조각 아닌 그림과 위치·크기가
+    같아야 한다. 그림별 문제는 그 그림만 빼고 다시 합치면 되고(한 쪽의 나머지 그림이 달라지면 그 쪽의 합친
+    그림 모두), 문서 전체 문제(쪽 수가 바뀜, 합친 그림이 없는 쪽이 바뀜)면 1차 PDF를 쓴다."""
     a, b = _Pdf(first_pdf), _Pdf(second_pdf)
+    bad = {}
     try:
         if len(a) != len(b):
-            return f"쪽 수가 달라짐 ({len(a)} → {len(b)})"
-        rects = {}
+            return f"쪽 수가 달라짐 ({len(a)} → {len(b)})", bad
+        by_page = {}
         for t in merged:
-            rects.setdefault(t["page"], []).append(t["rect"])
+            by_page.setdefault(t["page"], []).append(t)
         for i in range(len(a)):
-            ia, ib = a.images(i), b.images(i)
-            rs = rects.get(i, [])
-            for r in rs:
-                if sum(1 for img in ib if _inside(img, r)) != 1:
-                    return f"{i + 1}쪽 그림이 한 장으로 합쳐지지 않음"
-            rest_a = [img for img in ia if not any(_inside(img, r) for r in rs)]
-            rest_b = [img for img in ib if not any(_inside(img, r) for r in rs)]
+            rest_a, rest_b = list(a.images(i)), list(b.images(i))
+            here = by_page.get(i, [])
+            for t in here:
+                hits = [img for img in rest_b if _near(img, t["box"])]
+                if len(hits) != 1:
+                    bad[t["key"]] = "한 장으로 합쳐지지 않음"
+                    continue
+                if not _same_px(hits[0], t):
+                    bad[t["key"]] = (f"화소 수가 달라짐 ({t['parts'][0][4]}×"
+                                     f"{sum(p[5] for p in t['parts'])} → {hits[0][4]}×{hits[0][5]})")
+                    continue
+                if any(part not in rest_a for part in t["parts"]):
+                    bad[t["key"]] = "조각을 가를 수 없음"     # 두 묶음이 같은 조각을 잡음
+                    continue
+                rest_b.remove(hits[0])
+                for part in t["parts"]:
+                    rest_a.remove(part)
+            if any(t["key"] in bad for t in here):
+                continue                                    # 그 그림을 빼고 다시 — 이 쪽은 그때 다시 본다
             if rest_a != rest_b:
-                return f"{i + 1}쪽의 다른 그림이 달라짐"
-        return ""
+                if not here:
+                    return f"합치지 않은 {i + 1}쪽의 그림이 달라짐", bad
+                for t in here:
+                    bad[t["key"]] = "같은 쪽 다른 그림이 달라짐"
+        return "", bad
     finally:
         a.close()
         b.close()
+
+
+def verify(first_pdf: str, second_pdf: str, merged: list) -> str:
+    """check의 요약 — 문제가 있으면 첫 이유(빈 문자열 = 통과)."""
+    fatal, bad = check(first_pdf, second_pdf, merged)
+    return fatal or next(iter(bad.values()), "")

@@ -42,11 +42,30 @@ type PdfFile = ScanFile & {
   note?: string;
   pages?: number; // 한글이 연 문서의 쪽 수
   sent?: number; // 인쇄 대기열로 보낸 쪽 수
-  stage?: "printing" | "pdf"; // 인쇄 중 / 인쇄가 끝나 Adobe가 PDF를 만드는 중
+  stage?: "printing" | "pdf" | "stitch"; // 인쇄 중 / 인쇄가 끝나 Adobe가 PDF를 만드는 중 / 찢어진 그림 합치는 중(2010)
+  stitch?: { step: StitchStep; done: number; total: number };
+};
+
+/** 찢어진 그림 합치기(한글 2010) 단계: 1차 PDF에서 찾기 → PS에서 합치기 → 다시 PDF → 확인 */
+type StitchStep = "scan" | "merge" | "distill" | "verify";
+const STITCH_LABEL: Record<StitchStep, string> = {
+  scan: "찢어진 그림 찾는 중",
+  merge: "찢어진 그림 합치는 중",
+  distill: "합친 그림으로 PDF 다시 만드는 중",
+  verify: "합친 PDF 확인 중",
 };
 
 /** 지금 인쇄 중인 문서(한 번에 하나만 인쇄한다) — 예전 한글 '인쇄 중' 창이 보여 주던 쪽 진행. */
 type Live = { index: number; name: string; page: number; pages: number; phase: "print" | "pdf" };
+
+/** 진행 줄에 보이는 문서 — 인쇄 중이면 그 문서, 아니면 PDF를 만들거나 그림을 합치는 문서. */
+type Shown = {
+  name: string;
+  page: number;
+  pages: number;
+  phase: "print" | "pdf" | "stitch";
+  stitch?: PdfFile["stitch"];
+};
 
 type Version = { id: "2010" | "2007" | "2022"; major: number; installed: boolean; exe: string; registered: boolean };
 type Status = "idle" | "scanning" | "ready" | "converting" | "done" | "error";
@@ -84,7 +103,13 @@ const STATUS_BADGE: Record<Exclude<ScanFile["status"], "ok">, string> = {
 
 const collator = new Intl.Collator("ko", { numeric: true, sensitivity: "base" });
 const keyOf = (p: string) => p.toLowerCase();
-const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() || p;
+
+/** " · 3, 15, 61쪽" — 많으면 앞 8개 + " 외 N곳" */
+const pageList = (pages: unknown): string => {
+  if (!Array.isArray(pages) || pages.length === 0) return "";
+  const head = pages.slice(0, 8).join(", ");
+  return ` · ${head}쪽${pages.length > 8 ? ` 외 ${pages.length - 8}곳` : ""}`;
+};
 
 /** 지난 변환의 결과·진행 표시를 지운 파일 */
 const clearRun = (f: PdfFile): PdfFile => ({
@@ -95,6 +120,7 @@ const clearRun = (f: PdfFile): PdfFile => ({
   pages: undefined,
   sent: undefined,
   stage: undefined,
+  stitch: undefined,
 });
 
 function formatBytes(bytes: number): string {
@@ -180,14 +206,12 @@ export default function HwpToPdf() {
         .filter((f) => !known.has(keyOf(f.path)))
         .map((f) => ({ ...f, id: keyOf(f.path), checked: f.status === "ok" }));
       const problems = incoming.filter((f) => f.status !== "ok");
-      const entries: LogEntry[] = [
-        incoming.length === 0
-          ? log("안내", "새로 추가할 문서 없음 (폴더는 바로 아래 문서만 읽음)")
-          : log("추가", `문서 ${incoming.length}개`),
-      ];
+      // 추가된 문서는 목록에 보이므로 로그엔 안 남긴다 — 아무것도 안 늘었을 때의 안내와 제외 사유만
+      const entries: LogEntry[] =
+        incoming.length === 0 ? [log("안내", "새로 추가할 문서 없음 (폴더는 바로 아래 문서만 읽음)")] : [];
       for (const f of problems) entries.push(log("제외", `${f.name}: ${f.message}`, "fail"));
       setFiles((prev) => [...prev, ...incoming]);
-      addLogs(...entries);
+      if (entries.length) addLogs(...entries);
       setStatus("ready");
     } catch (e: any) {
       addLogs(log("오류", e.message || "문서 검사 중 오류가 발생했습니다.", "fail"));
@@ -250,7 +274,7 @@ export default function HwpToPdf() {
     setLive(null);
     setRunOrder(order);
     const fontLabel = FONT_OPTIONS.find((o) => o.id === options.font)?.label;
-    addLogs(log("시작", `문서 ${selected.length}개 · 한글 ${options.version} · 트루타입 글꼴 ${fontLabel}`));
+    addLogs(log("시작", `한글 ${options.version} · 글꼴 ${fontLabel} · 문서 ${selected.length}개`));
 
     let finalStatus: Status = "done";
     let dir = "";
@@ -287,21 +311,6 @@ export default function HwpToPdf() {
             continue;
           }
           switch (data.event) {
-            case "engine":
-              addLogs(log("한글", `한글 ${data.version} 사용`));
-              break;
-            case "fontMode":
-              if (data.ok) {
-                addLogs(
-                  log(
-                    "글꼴",
-                    data.changed
-                      ? `트루타입 글꼴 다운로드: ${data.want} (원래 ${data.before} — 끝나면 되돌림)`
-                      : `트루타입 글꼴 다운로드: ${data.want}`
-                  )
-                );
-              }
-              break;
             case "pages":
               patch(data.index, { pages: data.pages || undefined });
               break;
@@ -311,6 +320,13 @@ export default function HwpToPdf() {
               setLive({ index: data.index, name: names[data.index] ?? "", page: data.page, pages, phase: "print" });
               break;
             }
+            case "stitching":
+              // 인쇄가 끝난 문서의 PDF를 만든 뒤 찢어진 그림을 합치는 동안 — 멈춘 것처럼 보이지 않게
+              patch(data.index, {
+                stage: "stitch",
+                stitch: { step: data.step as StitchStep, done: data.done || 0, total: data.total || 0 },
+              });
+              break;
             case "printed":
               patch(data.index, { stage: "pdf" });
               setLive((l) => (l && l.index === data.index ? { ...l, page: l.pages || l.page, phase: "pdf" } : l));
@@ -318,31 +334,30 @@ export default function HwpToPdf() {
             case "file": {
               setProgress({ done: data.done, total: data.total });
               setLive((l) => (l && l.index === data.index ? null : l));
-              const pages = data.pages ? ` · ${data.pages}쪽` : "";
               if (data.ok) {
                 made += 1;
                 madePages += data.pages || 0;
-                patch(data.index, { outcome: "ok", out: data.out, stage: undefined });
-                addLogs(
-                  log("변환", `${baseName(data.out)}${pages} · ${formatBytes(data.size || 0)}`, "success", { detail: true })
-                );
+                patch(data.index, { outcome: "ok", out: data.out, stage: undefined, stitch: undefined });
               } else if (data.error === CANCELLED) {
-                patch(data.index, { note: data.error, stage: undefined }); // 취소는 실패로 치지 않는다
+                patch(data.index, { note: data.error, stage: undefined, stitch: undefined }); // 취소는 실패로 치지 않는다
               } else {
                 failed += 1;
-                patch(data.index, { outcome: "fail", note: data.error, stage: undefined });
+                patch(data.index, { outcome: "fail", note: data.error, stage: undefined, stitch: undefined });
                 addLogs(log("실패", `${data.name}: ${data.error}`, "fail"));
               }
               break;
             }
             case "stitch": {
-              // 한글 2010이 띠로 나눠 인쇄해 찢어진 그림 → PostScript에서 한 장으로 합침(ps_stitch)
+              // 한글 2010이 띠로 나눠 인쇄해 찢어진 그림 → PostScript에서 한 장으로 합침(ps_stitch).
+              // 성공은 한 줄로 짧게, 실패는 그림 단위(건너뛴 그림만 찢어진 채) — 남은 쪽과 이유만.
               const name = names[data.index] ?? "";
-              const where = Array.isArray(data.pages) && data.pages.length ? ` · ${data.pages.join(", ")}쪽` : "";
-              if (data.ok) {
-                addLogs(log("조각", `${name}: 찢어진 그림 ${data.groups}개를 한 장으로 합침 (조각 ${data.pieces}개)${where}`, "success"));
-              } else {
-                addLogs(log("조각", `${name}: 찢어진 그림을 합치지 못해 그대로 둠${where} — ${data.message}`, "warn"));
+              if (data.ok) addLogs(log("조각", `${name}: 찢어진 그림 ${data.groups}개 합침`, "success"));
+              if (data.skipped) {
+                const where = pageList(data.skippedPages);
+                const why = data.message ? ` — ${data.message}` : "";
+                addLogs(log("조각", `${name}: 찢어진 채 남음 ${data.skipped}개${where}${why}`, "warn"));
+              } else if (!data.ok) {
+                addLogs(log("조각", `${name}: 찢어진 그림을 합치지 못함 — ${data.message}`, "warn"));
               }
               break;
             }
@@ -352,10 +367,8 @@ export default function HwpToPdf() {
             case "done": {
               const skipped = data.cancelled ? data.total - data.made - failed : 0;
               setSummary({ made: data.made, failed, cancelled: skipped, pages: madePages });
-              const bits = [madePages ? `PDF ${data.made}개 만듦 (${madePages}쪽)` : `PDF ${data.made}개 만듦`];
-              if (failed) bits.push(`실패 ${failed}`);
-              if (skipped) bits.push(`취소 ${skipped}`);
-              addLogs(log(data.cancelled ? "취소" : "완료", bits.join(" · "), data.cancelled || failed ? "warn" : "success"));
+              // 결과는 위 요약(PDF n개 · 쪽 · 실패 · 취소)에 나온다 — 요약이 안 뜨는 '하나도 못 만들고 취소'만 로그로
+              if (data.cancelled && !data.made) addLogs(log("취소", "변환을 취소함 — 만든 PDF 없음", "warn"));
               break;
             }
             case "error":
@@ -382,7 +395,7 @@ export default function HwpToPdf() {
     setOutputDir(dir);
     setCancelling(false);
     setLive(null);
-    setFiles((prev) => prev.map((f) => (f.stage ? { ...f, stage: undefined } : f)));
+    setFiles((prev) => prev.map((f) => (f.stage ? { ...f, stage: undefined, stitch: undefined } : f)));
     if (finalStatus === "error") setErrorMessage("PDF를 만들지 못했습니다 — 로그를 확인하세요.");
     setStatus(finalStatus);
   };
@@ -441,10 +454,32 @@ export default function HwpToPdf() {
 
   /* ── 렌더링 ── */
 
-  // 지금 문서: 보낸 쪽 / 전체 쪽. 전체: 모든 문서의 쪽 수를 알면 쪽 기준, 아니면 문서 기준(지금 문서는 쪽 비율만큼)
-  const livePct = live ? (live.phase === "pdf" ? 100 : live.pages ? Math.floor((live.page / live.pages) * 100) : 0) : 0;
+  // 지금 문서: 보낸 쪽 / 전체 쪽. 전체: 모든 문서의 쪽 수를 알면 쪽 기준, 아니면 문서 기준(지금 문서는 쪽 비율만큼).
+  // 100%는 PDF 파일이 실제로 생긴 뒤에만 — 모든 쪽을 보냈어도 PDF를 만들거나 그림을 합치는 동안은 99%
+  // ("100%인데 PDF가 없어요" — 쪽을 다 보낸 뒤에도 Distiller·그림 합치기가 몇 분 걸릴 수 있다).
   const runFiles = runOrder.map((id) => files.find((f) => f.id === id)).filter(Boolean) as PdfFile[];
-  const settled = (f: PdfFile) => !!f.outcome || !!f.note || f.stage === "pdf";
+  const finished = (f: PdfFile) => !!f.outcome || !!f.note;
+  const making = runFiles.find((f) => !finished(f) && (f.stage === "pdf" || f.stage === "stitch"));
+  const shown: Shown | null =
+    live && live.phase === "print"
+      ? live
+      : making
+        ? {
+            name: making.name,
+            page: making.pages || making.sent || 0,
+            pages: making.pages || 0,
+            phase: making.stage === "stitch" ? "stitch" : "pdf",
+            stitch: making.stitch,
+          }
+        : live;
+  const livePct = shown
+    ? shown.phase === "print" && shown.pages
+      ? Math.min(99, Math.floor((shown.page / shown.pages) * 100))
+      : shown.phase === "print"
+        ? 0
+        : 99
+    : 0;
+  const settled = (f: PdfFile) => finished(f) || f.stage === "pdf" || f.stage === "stitch";
   const allPagesKnown = runFiles.length > 0 && runFiles.every((f) => (f.pages ?? 0) > 0);
   const totalPages = allPagesKnown ? runFiles.reduce((s, f) => s + (f.pages ?? 0), 0) : 0;
   const donePages = allPagesKnown
@@ -454,7 +489,16 @@ export default function HwpToPdf() {
     progress.total > 0
       ? Math.min(1, (progress.done + (live && live.phase === "print" && live.pages ? live.page / live.pages : 0)) / progress.total)
       : 0;
-  const pct = allPagesKnown && totalPages ? Math.floor((donePages / totalPages) * 100) : Math.floor(docFraction * 100);
+  const rawPct = allPagesKnown && totalPages ? Math.floor((donePages / totalPages) * 100) : Math.floor(docFraction * 100);
+  const pct = runFiles.length > 0 && runFiles.every(finished) ? rawPct : Math.min(99, rawPct);
+  const stitchText = (st?: PdfFile["stitch"]) =>
+    !st
+      ? ""
+      : st.step === "scan" && st.total
+        ? `${st.done.toLocaleString()} / ${st.total.toLocaleString()}쪽 살펴봄`
+        : st.step === "merge" && st.total
+          ? `그림 ${st.done.toLocaleString()} / ${st.total.toLocaleString()}장`
+          : "";
   const currentDoc = Math.min(progress.total, progress.done + 1);
   const blocked = !printer
     ? "Adobe PDF 프린터가 없어 변환할 수 없습니다"
@@ -622,6 +666,11 @@ export default function HwpToPdf() {
                           </span>
                         )}
                         {f.stage === "pdf" && <span className="text-[13px] text-amber-300">PDF 만드는 중</span>}
+                        {f.stage === "stitch" && (
+                          <span className="text-[13px] text-amber-300" title={f.stitch ? STITCH_LABEL[f.stitch.step] : undefined}>
+                            그림 합치는 중
+                          </span>
+                        )}
                         {!f.stage && f.pages ? (
                           <span className="text-[13px] text-slate-500 tabular-nums">{f.pages.toLocaleString()}쪽</span>
                         ) : null}
@@ -673,8 +722,14 @@ export default function HwpToPdf() {
                     <span className="min-w-0 truncate text-amber-400">
                       {cancelling
                         ? "취소하는 중… (인쇄 중인 문서는 마무리)"
-                        : live
-                          ? `${live.phase === "pdf" ? "PDF 만드는 중" : "인쇄 중"} · ${live.name}`
+                        : shown
+                          ? `${
+                              shown.phase === "stitch"
+                                ? STITCH_LABEL[shown.stitch?.step ?? "scan"]
+                                : shown.phase === "pdf"
+                                  ? "PDF 만드는 중"
+                                  : "인쇄 중"
+                            } · ${shown.name}`
                           : "문서를 여는 중…"}
                     </span>
                     {progress.total > 1 && (
@@ -685,20 +740,29 @@ export default function HwpToPdf() {
                   </div>
                   <div className="h-2 rounded-full bg-white/10 overflow-hidden">
                     <div
-                      className="h-full bg-amber-400 transition-all duration-200"
+                      className={`h-full bg-amber-400 transition-all duration-200 ${
+                        shown && shown.phase !== "print" ? "animate-pulse" : ""
+                      }`}
                       style={{ width: `${progress.total > 1 ? livePct : pct}%` }}
                     />
                   </div>
                   <div className="flex justify-between items-baseline gap-3 mt-1 tabular-nums">
                     <span className="text-[15px] font-semibold text-slate-100">
-                      {live
-                        ? live.pages
-                          ? `${live.page.toLocaleString()} / ${live.pages.toLocaleString()}쪽`
-                          : `${live.page.toLocaleString()}쪽 보냄`
+                      {shown
+                        ? shown.phase === "stitch" && stitchText(shown.stitch)
+                          ? stitchText(shown.stitch)
+                          : shown.pages
+                            ? `${shown.page.toLocaleString()} / ${shown.pages.toLocaleString()}쪽`
+                            : `${shown.page.toLocaleString()}쪽 보냄`
                         : "–"}
-                      {live && live.pages > 0 && live.phase === "print" && (
+                      {shown && shown.pages > 0 && shown.phase === "print" && (
                         <span className="ml-2 text-[13px] font-medium text-slate-400">
-                          남은 {(live.pages - live.page).toLocaleString()}쪽
+                          남은 {(shown.pages - shown.page).toLocaleString()}쪽
+                        </span>
+                      )}
+                      {shown && shown.phase !== "print" && (
+                        <span className="ml-2 text-[13px] font-medium text-slate-400">
+                          {shown.phase === "pdf" ? "인쇄 끝 · PDF 파일 기다리는 중" : "인쇄 끝 · 그림 정리 뒤 PDF 저장"}
                         </span>
                       )}
                     </span>
