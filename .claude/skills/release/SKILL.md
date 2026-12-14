@@ -51,20 +51,19 @@ git diff --stat $LAST
 | 바뀐 소스 | 다시 만들 exe |
 |---|---|
 | `python_worker/worker.py` | `image_worker.exe` **와** `hwp_worker.exe` (hwp_worker가 worker를 번들) |
-| `hwp_worker.py`, `hwp_pagemap.py`, `hwp_pageapi.py`, `hwp_rotation.py`, `hwp_merge.py`, `hwp_link.py` | `hwp_worker.exe` |
+| 그 밖의 `python_worker/*.py` 전부 (`hwp_worker`, `hwp_pagemap`, `hwp_pageapi`, `hwp_rotation`, `hwp_merge`, `hwp_link`, `hwp_cellfill`, `hwp_cover`, `hwp_topdf`, `ps_stitch` …) | `hwp_worker.exe` |
+| `resources/cover/**`, `resources/hwp_automation/**` | 없음 (그대로 배포됨) |
 
-해당 exe가 변경 목록(`git diff --stat $LAST`)에 없거나 소스보다 mtime이 오래됐으면 다시 빌드한다:
+해당 exe가 변경 목록(`git diff --stat $LAST`)에 없거나 소스보다 mtime이 오래됐으면 다시 빌드한다.
+hwp_worker는 **spec 파일로** 빌드한다 — hidden import 목록의 기준은 `python_worker/hwp_worker.spec`
+이다(명령줄에 목록을 다시 적지 말 것: 예전 이 스킬의 목록은 hwp_cellfill·hwp_cover·hwp_topdf·ps_stitch·
+pypdfium2가 빠진 채 남아 있었다). 새 모듈을 함수 안에서 import 했다면 spec과 `build_hwp_worker.bat` 양쪽에
+먼저 추가한다. pypdfium2는 5.15.2여야 한다(`python -m pip show pypdfium2`).
 
 ```bash
 cd python_worker
 python -m PyInstaller --noconfirm --onefile --console --name image_worker --distpath dist worker.py > "$SCRATCH/build_img.log" 2>&1
-python -m PyInstaller --onefile --name hwp_worker --distpath dist --noconfirm \
-  --hidden-import pythoncom --hidden-import pywintypes --hidden-import win32timezone \
-  --hidden-import win32com --hidden-import win32com.client --hidden-import worker \
-  --hidden-import hwp_pagemap --hidden-import hwp_pageapi --hidden-import hwp_rotation \
-  --hidden-import hwp_merge --hidden-import hwp_link --hidden-import win32com.client.dynamic \
-  --hidden-import win32api \
-  hwp_worker.py > "$SCRATCH/build_hwp.log" 2>&1
+python -m PyInstaller --noconfirm --distpath dist hwp_worker.spec > "$SCRATCH/build_hwp.log" 2>&1
 cp dist/image_worker.exe ../resources/image_worker/image_worker.exe
 cp dist/hwp_worker.exe   ../resources/hwp_worker/hwp_worker.exe
 ```
@@ -72,6 +71,14 @@ cp dist/hwp_worker.exe   ../resources/hwp_worker/hwp_worker.exe
 새로 만든 hwp_worker.exe는 실제 문서 하나로 스모크 테스트한다(`D:\작업방` 아래 작은 .hwp):
 `resources/hwp_worker/hwp_worker.exe --scan --input <문서>` → 그림 목록이 **0개가 아니어야** 한다.
 0개면 hidden import(특히 `win32timezone`) 누락이다 — **멈춤 조건**.
+지연 import 되는 명령도 한 번씩 확인한다(빈 job으로 충분):
+
+```bash
+echo '{}' > "$SCRATCH/empty.json"
+resources/hwp_worker/hwp_worker.exe --pdf-info "$SCRATCH/empty.json"   # pdfInfo 줄(한글 버전·Adobe PDF 프린터)이 나와야 함
+```
+
+`ModuleNotFoundError`/`ImportError`가 나오면 spec의 hidden import 누락 — **멈춤 조건**.
 
 ## 4. 정적 검사
 
