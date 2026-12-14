@@ -55,7 +55,7 @@ export function setupWidget(d: Deps) {
   const { main } = d;
   let state: WidgetState = { mode: 'app', panel: null };
   let dock: BrowserWindow | null = null;
-  let appBounds: Rectangle | null = null;
+  let appPos: { x: number; y: number } | null = null;
   let busy: string[] = [];
   let quitting = false;
   let renderTimer: NodeJS.Timeout | undefined;
@@ -77,6 +77,16 @@ export function setupWidget(d: Deps) {
   const sendState = () => {
     for (const w of [main, dock]) if (w && !w.isDestroyed()) w.webContents.send('widget:state', state);
   };
+
+  // 최소화했다 복원하면 창이 보이지 않는 테두리만큼 줄어 돌아온다 — 복원할 때마다 화면이 16×8씩 작아졌다
+  // (측정, Electron 42: 1200×800 → 1184×792 → 1168×784; dev·설치본 같음). 폭이 줄면 옵션 설명 같은 한 줄
+  // 글자가 두 줄로 밀린다. 복원 직후 제 크기로 다시 놓는다(자리는 그대로).
+  main.on('restore', () => {
+    if (main.isDestroyed() || main.isMinimized()) return;
+    const cb = main.getContentBounds();
+    if (state.mode === 'app') placeExact(main, { x: cb.x, y: cb.y, ...d.appSize });
+    else if (state.panel) placeExact(main, panelLayout(state.panel).bounds);
+  });
 
   // ---- 독 위치 -----------------------------------------------------------------------
   const barRect = (b: Rectangle): Rectangle => ({
@@ -282,7 +292,9 @@ export function setupWidget(d: Deps) {
   // ---- 모드 전환 ---------------------------------------------------------------------------
   const enterWidget = () => {
     if (state.mode === 'widget') return;
-    appBounds = main.getContentBounds();
+    // 자리만 기억한다 — 크기는 늘 appSize(재어 둔 크기가 어긋나 있으면 앱 모드로 돌아올 때 그대로 이어졌다)
+    const cb = main.getContentBounds();
+    appPos = { x: cb.x, y: cb.y };
     state = { mode: 'widget', panel: null };
     main.hide();
     main.setSkipTaskbar(true); // 작업 표시줄 아이콘은 앱 모드에서만
@@ -310,7 +322,7 @@ export function setupWidget(d: Deps) {
     main.setAlwaysOnTop(false);
     main.setSkipTaskbar(false);
     main.webContents.setZoomFactor(d.appZoom);
-    placeExact(main, appBounds ?? centeredAppBounds());
+    placeExact(main, appPos ? { ...appPos, ...d.appSize } : centeredAppBounds());
     d.writeSettings({ mode: 'app' });
     sendState();
     showWhenRendered();

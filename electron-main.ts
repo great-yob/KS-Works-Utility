@@ -77,6 +77,11 @@ function applyWindowTheme(theme: AppTheme) {
   if (appWindow && !appWindow.isDestroyed()) appWindow.setBackgroundColor(WINDOW_BG[theme]);
 }
 
+// A development run (`electron .`, npm run dev:electron) gets its own userData folder. Same app name
+// otherwise → it shared the installed app's settings.json, Chromium prefs (per-host zoom) and logs, and
+// test clean-up deleted a user's real 미니 위젯 settings (2026-12-14). Must run before the app is ready.
+if (!app.isPackaged) app.setPath('userData', path.join(app.getPath('appData'), 'ks-works-utility-dev'));
+
 // Force production environment in Electron so Vite dev server isn't started
 process.env.NODE_ENV = 'production';
 

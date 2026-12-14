@@ -46,6 +46,7 @@ npm run release          # build, then electron-builder --publish always (upload
 Notes:
 - The default shell is PowerShell. `npm run clean` uses `rm -rf` (bash) and will fail in PowerShell — delete `dist/` manually or run it via the Bash tool.
 - There are **no automated tests**; `lint` (tsc) is the only static check. Python workers are tested by hand against real documents in `D:\작업방\`.
+- A dev Electron run (`!app.isPackaged`) keeps its settings in `%APPDATA%\ks-works-utility-dev\`, not the installed app's `%APPDATA%\ks-works-utility\` — never edit or delete files there (the user's real settings); test an installed/packaged exe with `--user-data-dir=<scratch folder>`.
 - In a sandboxed shell, launch Electron with `env -u ELECTRON_RUN_AS_NODE node_modules/.bin/electron .` — if `ELECTRON_RUN_AS_NODE=1` leaks in, Electron runs as plain Node and crashes on `app.commandLine`.
 - ⚠ **The app runs `resources/*/*.exe` even in dev.** After changing any `python_worker/*.py`, rebuild the exe (`worker.py` → both exes) — commands and the load-bearing hidden imports: [build-workers](docs/modules/build-workers.md). `python_worker/hwp_worker.spec` is the source of truth for the hwp_worker hidden imports.
 - Releases: say "릴리스" → project skill `.claude/skills/release/`.
