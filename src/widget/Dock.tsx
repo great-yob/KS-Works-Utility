@@ -3,6 +3,7 @@ import { AppWindow, Download, GripVertical, Power, RefreshCw, Settings, Settings
 import { modules } from "../modules/registry";
 import type { AccentColor } from "../modules/types";
 import { useUpdate } from "../components/UpdateNotice";
+import ThemeToggle from "../components/ThemeToggle";
 import { DOCK } from "./shared";
 import { useDockBusy, useWidgetConfig, useWidgetState, widgetApi } from "./useWidget";
 
@@ -48,7 +49,7 @@ const TOOLTIP_ARROW = {
   down: `${ARROW_BASE} bottom-full -mb-[5px] border-l border-t`,
 };
 /** 막대 위로 이만큼(px) 화면이 없으면 아래로 연다 */
-const MENU_ROOM = 200;
+const MENU_ROOM = 235;
 const TIP_ROOM = 70;
 
 const closeApp = () => fetch("/api/close", { method: "POST" }).catch(() => {});
@@ -62,7 +63,7 @@ export default function DockApp() {
   const items = cfg.modules
     .map((id) => modules.find((m) => m.id === id))
     .filter((m): m is (typeof modules)[number] => !!m);
-  const count = items.length + 1; // + ⚙
+  const count = items.length; // 확대되는 것은 모듈 아이콘뿐(손잡이 · ⚙는 제 크기)
 
   const [scales, setScales] = useState<number[]>(() => Array(count).fill(1));
   const [hover, setHover] = useState<number | null>(null);
@@ -102,7 +103,7 @@ export default function DockApp() {
       return;
     }
     const x = e.clientX;
-    // 아이콘 줄(첫 아이콘 ~ ⚙) 위에서만 커진다 — 손잡이 위에서 커지면 막대가 넓어지며 손잡이가 커서 밑에서
+    // 모듈 아이콘 줄 위에서만 커진다 — 손잡이·⚙ 위에서 커지면 막대가 넓어지며 버튼이 커서 밑에서
     // 빠져나가 누를 수 없었다(측정).
     const first = tileRefs.current[0]?.getBoundingClientRect();
     const last = tileRefs.current[count - 1]?.getBoundingClientRect();
@@ -187,6 +188,86 @@ export default function DockApp() {
             >
               <GripVertical className="w-[18px] h-[18px]" />
             </div>
+            {/* ⚙ 메뉴 — 손잡이 옆. 손잡이처럼 커지지 않는 작은 버튼 */}
+            <div
+              className="relative shrink-0"
+              style={{ width: DOCK.gear }}
+              onMouseEnter={() => setHover(-1)}
+              onMouseLeave={() => setHover((h) => (h === -1 ? null : h))}
+            >
+              <button
+                onClick={() => setMenu((v) => !v)}
+                className={`w-full h-12 rounded-md flex items-center justify-center transition-colors ${
+                  menu || state.panel === "settings"
+                    ? "bg-fill-strong text-slate-200"
+                    : "text-slate-500 hover:text-slate-300 hover:bg-ink/[0.06]"
+                }`}
+                aria-label="메뉴"
+              >
+                <Settings className="w-[18px] h-[18px]" />
+              </button>
+              {updateReady && (
+                <span className="pointer-events-none absolute top-1 right-0.5 w-2.5 h-2.5 rounded-full bg-blue-400 ring-2 ring-raised" />
+              )}
+              {hover === -1 && !menu && (
+                <span className={`${TOOLTIP[tipDir]} !left-0 !translate-x-0`}>
+                  설정
+                  <span className={`${TOOLTIP_ARROW[tipDir]} !left-3`} />
+                </span>
+              )}
+              {menu && (
+                <div className={`absolute left-0 ${menuDown ? "top-full mt-5" : "bottom-full mb-3"} w-[212px] rounded-xl bg-raised ring-1 ring-line-strong shadow-[0_6px_20px_rgba(0,0,0,0.35)] light:shadow-[0_6px_20px_rgba(15,23,42,0.16)] p-1.5`}>
+                  <MenuItem
+                    icon={<Settings2 className="w-[18px] h-[18px]" />}
+                    label="설정"
+                    onClick={() => {
+                      setMenu(false);
+                      widgetApi()?.open("settings");
+                    }}
+                  />
+                  <MenuItem
+                    icon={<AppWindow className="w-[18px] h-[18px]" />}
+                    label="앱으로 전환"
+                    onClick={() => {
+                      setMenu(false);
+                      widgetApi()?.toApp();
+                    }}
+                  />
+                  {/* 다크 / 라이트 — 눌러도 메뉴는 그대로 */}
+                  <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-sm text-slate-200">
+                    <span>화면 모드</span>
+                    <ThemeToggle />
+                  </div>
+                  {updateReady ? (
+                    <MenuItem
+                      icon={<RefreshCw className="w-[18px] h-[18px]" />}
+                      label="업데이트 — 재시작"
+                      tone="update"
+                      onClick={() => {
+                        setMenu(false);
+                        window.electronAPI?.installUpdate().catch(() => {});
+                      }}
+                    />
+                  ) : update.phase === "downloading" ? (
+                    <MenuItem
+                      icon={<Download className="w-[18px] h-[18px] animate-pulse" />}
+                      label={`업데이트 받는 중 ${dl ? dl.percent : 0}%`}
+                      disabled
+                    />
+                  ) : null}
+                  <div className="my-1 mx-2 h-px bg-line-strong" />
+                  <MenuItem
+                    icon={<Power className="w-[18px] h-[18px]" />}
+                    label="종료"
+                    tone="danger"
+                    onClick={() => {
+                      setMenu(false);
+                      closeApp();
+                    }}
+                  />
+                </div>
+              )}
+            </div>
             <Separator />
 
             <div className="flex items-end" style={{ gap: DOCK.gap }}>
@@ -227,83 +308,6 @@ export default function DockApp() {
               })}
             </div>
 
-            <Separator />
-            {/* ⚙ 메뉴 */}
-            <div
-              ref={(el) => {
-                tileRefs.current[items.length] = el;
-              }}
-              className="relative shrink-0 transition-[width,height] duration-100 ease-out"
-              style={tileStyle(items.length)}
-              onMouseEnter={() => setHover(items.length)}
-              onMouseLeave={() => setHover((h) => (h === items.length ? null : h))}
-            >
-              <button
-                onClick={() => setMenu((v) => !v)}
-                className={`w-full h-full rounded-[22%] flex items-center justify-center text-slate-400 transition-colors ${
-                  menu || state.panel === "settings" ? "bg-fill-strong text-slate-200" : "hover:bg-ink/[0.06] hover:text-slate-200"
-                }`}
-                aria-label="메뉴"
-              >
-                <Settings className="w-[54%] h-[54%]" />
-              </button>
-              {updateReady && (
-                <span className="pointer-events-none absolute top-[8%] right-[8%] w-2.5 h-2.5 rounded-full bg-blue-400 ring-2 ring-raised" />
-              )}
-              {hover === items.length && !menu && (
-                <span className={TOOLTIP[tipDir]}>
-                  메뉴
-                  <span className={TOOLTIP_ARROW[tipDir]} />
-                </span>
-              )}
-              {menu && (
-                <div className={`absolute -right-2 ${menuDown ? "top-full mt-5" : "bottom-full mb-3"} w-[200px] rounded-xl bg-raised ring-1 ring-line-strong shadow-[0_6px_20px_rgba(0,0,0,0.35)] light:shadow-[0_6px_20px_rgba(15,23,42,0.16)] p-1.5`}>
-                  <MenuItem
-                    icon={<Settings2 className="w-[18px] h-[18px]" />}
-                    label="설정"
-                    onClick={() => {
-                      setMenu(false);
-                      widgetApi()?.open("settings");
-                    }}
-                  />
-                  <MenuItem
-                    icon={<AppWindow className="w-[18px] h-[18px]" />}
-                    label="앱으로 전환"
-                    onClick={() => {
-                      setMenu(false);
-                      widgetApi()?.toApp();
-                    }}
-                  />
-                  {updateReady ? (
-                    <MenuItem
-                      icon={<RefreshCw className="w-[18px] h-[18px]" />}
-                      label="업데이트 — 재시작"
-                      tone="update"
-                      onClick={() => {
-                        setMenu(false);
-                        window.electronAPI?.installUpdate().catch(() => {});
-                      }}
-                    />
-                  ) : update.phase === "downloading" ? (
-                    <MenuItem
-                      icon={<Download className="w-[18px] h-[18px] animate-pulse" />}
-                      label={`업데이트 받는 중 ${dl ? dl.percent : 0}%`}
-                      disabled
-                    />
-                  ) : null}
-                  <div className="my-1 mx-2 h-px bg-line-strong" />
-                  <MenuItem
-                    icon={<Power className="w-[18px] h-[18px]" />}
-                    label="종료"
-                    tone="danger"
-                    onClick={() => {
-                      setMenu(false);
-                      closeApp();
-                    }}
-                  />
-                </div>
-              )}
-            </div>
           </div>
         </div>
       </div>

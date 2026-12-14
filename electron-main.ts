@@ -183,9 +183,6 @@ async function createWindow() {
     const win = new BrowserWindow({
       width: Math.round(DESIGN.width * zoom),
       height: Math.round(DESIGN.height * zoom),
-      // The size is the PAGE's: a frameless non-transparent window keeps invisible 8px resize borders
-      // (left/right/bottom) inside its window bounds, so without this the page was 1184×792 (measured).
-      useContentSize: true,
       frame: false,
       transparent: false,
       backgroundColor: WINDOW_BG[theme],
@@ -221,6 +218,23 @@ async function createWindow() {
     });
     // Start in the mode the app was last closed in.
     widget.start(readSettings().mode === 'widget' ? 'widget' : 'app');
+    // Chromium stores the zoom per host and restores it on load — a panel zoom from the widget (or an
+    // earlier screen size) would come back on the next start. Set the app's zoom explicitly.
+    win.webContents.once('did-finish-load', () => {
+      if (widget.mode() === 'app') win.webContents.setZoomFactor(zoom);
+    });
+    // Make the PAGE exactly DESIGN×zoom: a frameless non-transparent window keeps invisible 8px resize
+    // borders (left/right/bottom) inside its window bounds, so the constructor size gave a 1184×792 page
+    // (measured; `useContentSize` and a pre-show setContentSize have no effect). setContentBounds is exact
+    // once the window is ready, and only while it is resizable (see electron-widget.ts placeExact).
+    win.once('ready-to-show', () => {
+      const wa = screen.getPrimaryDisplay().workArea;
+      const w = Math.round(DESIGN.width * zoom);
+      const h = Math.round(DESIGN.height * zoom);
+      win.setResizable(true);
+      win.setContentBounds({ x: Math.round(wa.x + (wa.width - w) / 2), y: Math.round(wa.y + (wa.height - h) / 2), width: w, height: h });
+      win.setResizable(false);
+    });
     win.once('ready-to-show', () => {
       if (widget.mode() === 'app') win.show();
     });

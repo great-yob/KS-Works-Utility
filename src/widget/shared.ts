@@ -65,12 +65,14 @@ export const DOCK = {
   grip: 20,
   /** 구분선 한 칸(좌우 여백 포함) */
   sep: 13,
+  /** 손잡이 옆 ⚙ 버튼 폭(커지지 않는다) */
+  gear: 28,
   /** 막대 높이 = tile + 2 × pad */
   barH: 64,
   /** 막대 위 투명 여백 — ⚙ 메뉴(항목 4~5개)까지 들어가게 */
-  head: 210,
+  head: 240,
   /** 막대 아래 투명 여백 — 막대가 화면 위쪽에 있으면 메뉴·툴팁을 아래로 연다(같은 크기) */
-  foot: 210,
+  foot: 240,
   /** 좌우 투명 여백 — 아이콘이 커지며 막대가 넓어질 자리 */
   side: 48,
   /** 처음 자리: 막대와 작업 표시줄 사이 */
@@ -81,10 +83,9 @@ export const DOCK = {
   range: 120,
 } as const;
 
-/** 아이콘 n개일 때 쉬는 상태의 막대 폭: 여백 · 손잡이 · 구분선 · 아이콘들 · 구분선 · ⚙ · 여백 */
+/** 아이콘 n개일 때 쉬는 상태의 막대 폭: 여백 · 손잡이 · ⚙ · 구분선 · 아이콘들 · 여백 */
 export function dockBarWidth(n: number) {
-  const items = n + 1; // 모듈 + ⚙
-  return DOCK.pad * 2 + DOCK.grip + DOCK.sep * 2 + items * DOCK.tile + (n - 1) * DOCK.gap;
+  return DOCK.pad * 2 + DOCK.grip + DOCK.gear + DOCK.sep + n * DOCK.tile + (n - 1) * DOCK.gap;
 }
 
 export function dockWindowSize(n: number) {

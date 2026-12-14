@@ -182,7 +182,9 @@ export function setupWidget(d: Deps) {
     });
     dock.setIgnoreMouseEvents(true, { forward: true });
     interactive = false;
-    dock.loadURL(`${d.url}/?view=dock`);
+    // 127.0.0.1, not localhost: Chromium keeps the page zoom per HOST, so the panel's zoom (setZoomFactor on the
+    // app window) would also shrink the dock page, which must stay at 1.
+    dock.loadURL(`${d.url.replace('//localhost', '//127.0.0.1')}/?view=dock`);
     dock.webContents.on('did-finish-load', () => {
       dock?.webContents.send('widget:state', state);
       dock?.webContents.send('widget:busy', busy);
