@@ -2,6 +2,7 @@ import React, { useState, useRef, DragEvent, useEffect } from "react";
 import { UploadCloud, Settings, Sliders, Terminal, AlertCircle, CheckCircle, RotateCcw, FolderOpen } from "lucide-react";
 import ResetButton from "../components/ResetButton";
 import LogView, { log, type LogEntry } from "../components/LogView";
+import { useReportBusy } from "../widget/useWidget";
 
 type ScannedFile = { path: string; name: string; ext: string; size: number };
 
@@ -225,6 +226,7 @@ export default function ImageConverter() {
   };
 
   const busy = fileState.status === "converting";
+  useReportBusy(busy); // 독의 작업 중 점
   const donePct = fileState.totalCount
     ? Math.round(((fileState.successCount + fileState.failCount) / fileState.totalCount) * 100)
     : 0;

@@ -106,6 +106,17 @@ export default function LogView({
     if (box && atBottom.current) box.scrollTop = box.scrollHeight;
   }, [visible.length, problemsOnly, showDetail]);
 
+  // 숨겨진 동안(다른 모듈을 보는 중 · 접힌 위젯 패널) 쌓인 줄도: 다시 보일 때(크기가 생길 때) 맨 아래로.
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (atBottom.current && box.clientHeight > 0) box.scrollTop = box.scrollHeight;
+    });
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, []);
+
   const onScroll = () => {
     const box = boxRef.current;
     if (box) atBottom.current = box.scrollHeight - box.scrollTop - box.clientHeight < 24;

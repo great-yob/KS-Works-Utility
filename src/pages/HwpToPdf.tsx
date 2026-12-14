@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import ResetButton from "../components/ResetButton";
 import LogView, { log, CHIP_BASE, type LogEntry } from "../components/LogView";
+import { useReportBusy } from "../widget/useWidget";
 
 /**
  * PDF 변환 (KS-AutoCover 이식). 고른 버전의 한글을 숨겨 띄워 문서를 열고 Adobe PDF 프린터로 인쇄한다 —
@@ -149,6 +150,7 @@ export default function HwpToPdf() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const busy = status === "converting" || status === "scanning";
+  useReportBusy(busy); // 독의 작업 중 점
   const selected = files.filter((f) => f.checked && f.status === "ok");
   const addLogs = (...entries: LogEntry[]) => setLogs((prev) => [...prev, ...entries]);
   const versionOf = (id: string) => versions?.find((v) => v.id === id);

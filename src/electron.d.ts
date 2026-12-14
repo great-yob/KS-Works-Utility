@@ -28,6 +28,33 @@ type UpdateStatus =
 /** Persistent user settings (userData/settings.json, owned by the main process). */
 interface AppSettings {
   theme?: "dark" | "light";
+  /** The mode the app was last in — it starts in it. */
+  mode?: "app" | "widget";
+  /** Mini widget config — read it through normalizeWidget (src/widget/shared.ts). */
+  widget?: unknown;
+}
+
+/** Mini widget bridge (electron-widget.ts). States/config types live in src/widget/shared.ts. */
+interface WidgetAPI {
+  getState: () => Promise<{ mode: "app" | "widget"; panel: string | null }>;
+  onState: (callback: (state: { mode: "app" | "widget"; panel: string | null }) => void) => () => void;
+  enter: () => void;
+  toApp: () => void;
+  /** Open (or, if already open, fold) the panel for a module id or "settings". */
+  open: (panel: string) => void;
+  fold: () => void;
+  /** The app window has painted the state it was sent — the main process shows it now. */
+  rendered: () => void;
+  configure: (patch: { pinned?: boolean; modules?: string[] }) => Promise<void>;
+  resetPosition: () => Promise<void>;
+  setBusy: (ids: string[]) => void;
+  getBusy: () => Promise<string[]>;
+  onBusy: (callback: (ids: string[]) => void) => () => void;
+  /** Dock only: take the mouse (cursor over the bar/menu) or let it through to the windows below. */
+  setInteractive: (on: boolean) => void;
+  /** Dock only: the grip was pressed — the main process moves the dock with the cursor until dragEnd. */
+  dragStart: () => void;
+  dragEnd: () => void;
 }
 
 interface ElectronAPI {
@@ -37,6 +64,9 @@ interface ElectronAPI {
   getSettings?: () => AppSettings;
   /** Merge a patch into the saved settings. */
   setSettings?: (patch: Partial<AppSettings>) => Promise<void>;
+  /** Settings changed (by any window); returns an unsubscribe function. */
+  onSettingsChanged?: (callback: (settings: AppSettings) => void) => () => void;
+  widget?: WidgetAPI;
   /** Subscribe to update status; returns an unsubscribe function. */
   onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
   /** Trigger an update check manually. */

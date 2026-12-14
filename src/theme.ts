@@ -53,6 +53,10 @@ export function getTheme(): Theme {
 }
 
 export function setTheme(next: Theme) {
+  apply(next, true);
+}
+
+function apply(next: Theme, persist: boolean) {
   if (next === current) return;
   current = next;
   const html = document.documentElement;
@@ -63,7 +67,9 @@ export function setTheme(next: Theme) {
   switchTimer = window.setTimeout(() => html.classList.remove("theme-switching"), 450);
 
   const api = window.electronAPI;
-  if (api?.setSettings) {
+  if (!persist) {
+    /* 다른 창이 이미 저장함 */
+  } else if (api?.setSettings) {
     api.setSettings({ theme: next }).catch((e) => console.error("테마 저장 실패", e));
   } else {
     try {
@@ -74,6 +80,11 @@ export function setTheme(next: Theme) {
   }
   listeners.forEach((l) => l());
 }
+
+// 다른 창(앱 ↔ 위젯의 독)에서 바꾼 테마를 따라간다.
+window.electronAPI?.onSettingsChanged?.((s) => {
+  if (isTheme(s?.theme)) apply(s.theme, false);
+});
 
 function subscribe(listener: () => void) {
   listeners.add(listener);

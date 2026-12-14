@@ -3,6 +3,7 @@ import path from 'path';
 import os from 'os';
 import fs from 'fs';
 import { autoUpdater } from 'electron-updater';
+import { setupWidget } from './electron-widget';
 
 // Append-only diagnostic log for auto-update events (handy for support/QA).
 // Lives in userData (e.g. %APPDATA%\ks-works-utility\ksworks-update.log) once the
@@ -51,7 +52,13 @@ ipcMain.handle('settings:set', (_e, patch) => {
   writeSettings(patch);
   const theme = (patch as { theme?: unknown } | null)?.theme;
   if (theme === 'dark' || theme === 'light') applyWindowTheme(theme);
+  broadcastSettings();
 });
+// Every window (app/panel + the widget's dock) follows the saved settings — theme, widget config.
+function broadcastSettings() {
+  const s = readSettings();
+  for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('settings:changed', s);
+}
 
 // The window itself follows the app theme: Windows 11 draws the native shadow and 1px border
 // darker for a dark-mode window (nativeTheme 'dark' → measured #5F5F5F next to the window vs
@@ -62,9 +69,12 @@ const WINDOW_BG: Record<AppTheme, string> = { dark: '#181C24', light: '#F6F7F9' 
 function savedTheme(): AppTheme {
   return readSettings().theme === 'light' ? 'light' : 'dark';
 }
+// Only the app window: the widget's dock is a transparent window — a background colour would paint
+// its whole click-through margin (seen in light mode as a pale box around the dock).
+let appWindow: BrowserWindow | null = null;
 function applyWindowTheme(theme: AppTheme) {
   nativeTheme.themeSource = theme;
-  for (const w of BrowserWindow.getAllWindows()) w.setBackgroundColor(WINDOW_BG[theme]);
+  if (appWindow && !appWindow.isDestroyed()) appWindow.setBackgroundColor(WINDOW_BG[theme]);
 }
 
 // Force production environment in Electron so Vite dev server isn't started
@@ -102,7 +112,8 @@ function setupAutoUpdater(win: BrowserWindow) {
   let notes = '';
   const send = (payload: Record<string, unknown>) => {
     last = payload;
-    if (!win.isDestroyed()) win.webContents.send('update:status', payload);
+    // All windows: the app window shows the modal, the widget's dock a badge + menu item.
+    for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('update:status', payload);
   };
   // GitHub release body (HTML) → plain lines for the update dialog.
   const notesOf = (info: { releaseNotes?: unknown }) => {
@@ -172,9 +183,13 @@ async function createWindow() {
     const win = new BrowserWindow({
       width: Math.round(DESIGN.width * zoom),
       height: Math.round(DESIGN.height * zoom),
+      // The size is the PAGE's: a frameless non-transparent window keeps invisible 8px resize borders
+      // (left/right/bottom) inside its window bounds, so without this the page was 1184×792 (measured).
+      useContentSize: true,
       frame: false,
       transparent: false,
       backgroundColor: WINDOW_BG[theme],
+      show: false, // shown on ready-to-show in app mode; in widget mode only as the dock's panel
       resizable: false,
       maximizable: false,
       fullscreenable: false,
@@ -184,13 +199,32 @@ async function createWindow() {
         nodeIntegration: false,
         contextIsolation: true,
         zoomFactor: zoom,
+        // Keep running while hidden: in widget mode a folded panel's job must keep updating.
+        backgroundThrottling: false,
         preload: path.join(__dirname, 'preload.cjs')
       }
     });
 
+    appWindow = win;
     // Updater IPC first, then the page (the first check waits for did-finish-load).
     setupAutoUpdater(win);
-    win.loadURL(`http://localhost:${port}`);
+    const url = `http://localhost:${port}`;
+    const widget = setupWidget({
+      main: win,
+      url,
+      preload: path.join(__dirname, 'preload.cjs'),
+      appSize: { width: Math.round(DESIGN.width * zoom), height: Math.round(DESIGN.height * zoom) },
+      appZoom: zoom,
+      readSettings,
+      writeSettings,
+      broadcastSettings,
+    });
+    // Start in the mode the app was last closed in.
+    widget.start(readSettings().mode === 'widget' ? 'widget' : 'app');
+    win.once('ready-to-show', () => {
+      if (widget.mode() === 'app') win.show();
+    });
+    win.loadURL(url);
   } catch (error) {
     console.error("Failed to start server or create window:", error);
   }

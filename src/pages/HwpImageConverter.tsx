@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import ResetButton from "../components/ResetButton";
 import LogView, { log, type LogEntry } from "../components/LogView";
+import { useReportBusy } from "../widget/useWidget";
 
 /* ─────────────── 타입 ─────────────── */
 
@@ -593,6 +594,7 @@ export default function HwpImageConverter() {
   /* ── 렌더링 변수 ── */
 
   const busy = state.status === "converting";
+  useReportBusy(busy); // 독의 작업 중 점
   const total = state.targetCount || 1;
   const done = state.convertedCount + state.skippedCount;
   const donePct = state.targetCount ? Math.round((done / total) * 100) : 0;

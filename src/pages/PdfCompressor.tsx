@@ -3,6 +3,7 @@ import { FileText, Sliders, Terminal, AlertCircle, FileUp, CheckCircle, RotateCc
 import { ActiveFileState, TargetOption } from "../types";
 import ResetButton from "../components/ResetButton";
 import LogView, { fromText, type LogTone } from "../components/LogView";
+import { useReportBusy } from "../widget/useWidget";
 
 /** 서버가 "[태그] 내용"으로 주는 압축 로그의 색. */
 const pdfTone = (tag: string): LogTone =>
@@ -209,6 +210,7 @@ export default function PdfCompressor() {
   };
 
   const busy = fileState.status === "compressing";
+  useReportBusy(busy); // 독의 작업 중 점
   const R = 34;
   const C = 2 * Math.PI * R;
 

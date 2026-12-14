@@ -8,6 +8,7 @@ import paperIcon from "../assets/cover/paper.svg";
 import gramIcon from "../assets/cover/gram.svg";
 import sizeIcon from "../assets/cover/size.svg";
 import pagesIcon from "../assets/cover/pages.svg";
+import { useReportBusy } from "../widget/useWidget";
 
 /**
  * 표지 제작 (KS-AutoCover 이식). 페이지수 · 용지 · 두께 · 인쇄 방식으로 책등 폭을 계산해, 편집 용지별
@@ -149,6 +150,7 @@ export default function CoverMaker() {
   const attachedRef = useRef(attached);
   attachedRef.current = attached;
   const [making, setMaking] = useState<"" | "clipboard" | "beside">("");
+  useReportBusy(making !== ""); // 독의 작업 중 점
   const [lastDir, setLastDir] = useState("");
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);

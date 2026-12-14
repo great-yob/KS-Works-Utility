@@ -1,13 +1,17 @@
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
+import DockApp from './widget/Dock.tsx';
 import {applyInitialTheme} from './theme';
 import './index.css';
 
 applyInitialTheme();
 
+// 미니 위젯의 독 창은 같은 페이지를 ?view=dock으로 연다(electron-widget.ts).
+const isDock = new URLSearchParams(window.location.search).get('view') === 'dock';
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    {isDock ? <DockApp /> : <App />}
   </StrictMode>,
 );

@@ -1,0 +1,420 @@
+import { app, BrowserWindow, ipcMain, screen, type Rectangle } from 'electron';
+import {
+  DOCK,
+  PANEL,
+  PANEL_GAP,
+  dockWindowSize,
+  normalizeWidget,
+  type WidgetConfig,
+  type WidgetPanel,
+  type WidgetState,
+} from './src/widget/shared';
+
+/**
+ * 미니 위젯(맥 Dock 같은 아이콘 막대) — 창 두 개로 만든다. 설계: docs/modules/widget.md
+ *  - 독 창(여기서 만든다): 작은 투명 창, 작업 표시줄 없음, 항상 위(설정). 막대 둘레의 투명 여백은
+ *    마우스를 통과시키고(setIgnoreMouseEvents + forward), 화면이 막대 위에 올 때만 받는다(dock:interactive).
+ *    parent = 본체 창 → 독이 늘 패널 위에 있다(툴팁·⚙ 메뉴가 패널에 가리지 않게).
+ *  - 본체 창(앱 모드의 그 창)을 '패널'로 다시 쓴다: 헤더·사이드바를 숨긴 본문만, 독 막대 바로 위에.
+ *    같은 창·같은 화면이라 앱으로 돌아가도 진행 중인 작업과 로그가 그대로다.
+ * 상태(mode·panel)는 여기서 정하고 두 창에 'widget:state'로 알린다.
+ */
+
+type Deps = {
+  /** 앱 창(= 패널) */
+  main: BrowserWindow;
+  /** 페이지 주소(http://localhost:port) */
+  url: string;
+  preload: string;
+  /** 앱 모드의 크기·확대(작은 화면에서 줄인 값) */
+  appSize: { width: number; height: number };
+  appZoom: number;
+  readSettings: () => Record<string, unknown>;
+  writeSettings: (patch: Record<string, unknown>) => void;
+  /** 설정이 바뀌었음을 모든 창에 알림 */
+  broadcastSettings: () => void;
+};
+
+/**
+ * Window placement that keeps the size it is given.
+ *  - The app window (frameless, NOT transparent → it has the resize frame that gives the native
+ *    shadow) has invisible 8px borders left/right/bottom: its page is 16×8 smaller than its window
+ *    bounds. So the panel is placed by CONTENT bounds (= what the user sees).
+ *  - On Windows, setBounds/setContentBounds on a NON-resizable window shrinks it by that frame
+ *    (measured, Electron 42: 992×744 → page 976×736). Resizable for that one call, it is exact.
+ * The dock (transparent, no frame) has page = window, so plain bounds are its content bounds too.
+ */
+function placeExact(win: BrowserWindow, b: Rectangle) {
+  const fixed = !win.isResizable();
+  if (fixed) win.setResizable(true);
+  win.setContentBounds(b);
+  if (fixed) win.setResizable(false);
+}
+
+export function setupWidget(d: Deps) {
+  const { main } = d;
+  let state: WidgetState = { mode: 'app', panel: null };
+  let dock: BrowserWindow | null = null;
+  let appBounds: Rectangle | null = null;
+  let busy: string[] = [];
+  let quitting = false;
+  let renderTimer: NodeJS.Timeout | undefined;
+  let waitingRender = false;
+
+  app.on('before-quit', () => { quitting = true; });
+  // 위젯 모드에서 패널을 Alt+F4로 닫으면 창이 없어진다(독 아이콘을 다시 누를 창이 없다) — 접기로 바꾼다.
+  // 앱 종료(/api/close → app.quit)는 그대로.
+  main.on('close', (e) => {
+    if (!quitting && state.mode === 'widget') {
+      e.preventDefault();
+      fold();
+    }
+  });
+
+  const config = (): WidgetConfig => normalizeWidget(d.readSettings().widget);
+  const saveWidget = (patch: Partial<WidgetConfig>) => d.writeSettings({ widget: { ...config(), ...patch } });
+
+  const sendState = () => {
+    for (const w of [main, dock]) if (w && !w.isDestroyed()) w.webContents.send('widget:state', state);
+  };
+
+  // ---- 독 위치 -----------------------------------------------------------------------
+  const barRect = (b: Rectangle): Rectangle => ({
+    x: b.x + DOCK.side, y: b.y + DOCK.head, width: b.width - DOCK.side * 2, height: DOCK.barH,
+  });
+  // 막대가 어느 모니터의 작업 영역 안에 충분히(40px) 보이는지 — 모니터를 뺐을 때 엉뚱한 곳에 남지 않게
+  const barVisible = (b: Rectangle) => {
+    const r = barRect(b);
+    return screen.getAllDisplays().some(({ workArea: a }) =>
+      Math.min(r.x + r.width, a.x + a.width) - Math.max(r.x, a.x) >= 40 &&
+      Math.min(r.y + r.height, a.y + a.height) - Math.max(r.y, a.y) >= 20);
+  };
+  const defaultDockBounds = (n: number, display = screen.getPrimaryDisplay()): Rectangle => {
+    const size = dockWindowSize(n);
+    const a = display.workArea;
+    // 막대 아래가 작업 영역 아래에서 DOCK.bottom 위 — 창의 아래 여백(foot)은 작업 표시줄 위·화면 밖으로 나간다
+    const y = a.y + a.height - DOCK.bottom - DOCK.barH - DOCK.head;
+    return { x: Math.round(a.x + (a.width - size.width) / 2), y, ...size };
+  };
+  const dockBounds = (cfg: WidgetConfig): Rectangle => {
+    if (cfg.position) {
+      const b = { ...cfg.position, ...dockWindowSize(cfg.modules.length) };
+      if (barVisible(b)) return b;
+    }
+    return defaultDockBounds(cfg.modules.length);
+  };
+
+  // ---- 패널 위치·확대 ---------------------------------------------------------------------
+  // 막대 위(자리가 모자라고 아래가 더 넓으면 아래)에, 막대 가운데에 맞춰. 높이가 모자라면 확대를 줄인다.
+  const panelLayout = (panel: WidgetPanel) => {
+    const base = panel === 'settings' ? PANEL.settings : PANEL.module;
+    const db = dock && !dock.isDestroyed() ? dock.getBounds() : dockBounds(config());
+    const bar = barRect(db);
+    const a = screen.getDisplayMatching(bar).workArea;
+    const above = bar.y - PANEL_GAP - a.y;
+    const below = a.y + a.height - (bar.y + bar.height + PANEL_GAP);
+    const useAbove = above >= base.height || above >= below;
+    const space = Math.max(0, useAbove ? above : below);
+    const zoom = Math.max(0.5, Math.min(1, space / base.height, (a.width - 16) / base.width));
+    const width = Math.round(base.width * zoom);
+    const height = Math.round(base.height * zoom);
+    const cx = bar.x + bar.width / 2;
+    const x = Math.round(Math.min(Math.max(cx - width / 2, a.x), a.x + a.width - width));
+    const y = useAbove ? bar.y - PANEL_GAP - height : bar.y + bar.height + PANEL_GAP;
+    return { bounds: { x, y, width, height }, zoom };
+  };
+  const placePanel = () => {
+    const { bounds, zoom } = panelLayout(state.panel);
+    const cb = main.getContentBounds();
+    if (Math.abs(main.webContents.getZoomFactor() - zoom) > 0.001) main.webContents.setZoomFactor(zoom);
+    else if (cb.width === bounds.width && cb.height === bounds.height) {
+      // 크기가 그대로면 옮기기만(끄는 동안 초당 수십 번) — setPosition은 크기를 건드리지 않는다
+      if (cb.x !== bounds.x || cb.y !== bounds.y) {
+        const wb = main.getBounds();
+        main.setPosition(bounds.x - (cb.x - wb.x), bounds.y - (cb.y - wb.y));
+      }
+      return;
+    }
+    placeExact(main, bounds);
+  };
+
+  // 화면이 새 상태로 그려진 뒤에 보인다(앞 패널이 번쩍이지 않게) — 'widget:rendered'가 안 오면 0.4초 뒤에.
+  const reveal = () => {
+    waitingRender = false;
+    clearTimeout(renderTimer);
+    if (main.isDestroyed()) return;
+    if (state.mode === 'app' || state.panel) {
+      main.show();
+      // 한 번도 보인 적 없는 창에 건 '항상 위'는 show에서 풀린다(측정: 위젯 모드로 시작한 뒤 첫 패널) — 보인 뒤에 다시.
+      if (state.mode === 'widget') main.setAlwaysOnTop(config().pinned);
+      main.focus();
+    }
+  };
+  const showWhenRendered = () => {
+    waitingRender = true;
+    clearTimeout(renderTimer);
+    renderTimer = setTimeout(reveal, 400);
+  };
+
+  // ---- 독 창 ------------------------------------------------------------------------------
+  const createDock = () => {
+    const cfg = config();
+    const b = dockBounds(cfg);
+    dock = new BrowserWindow({
+      ...b,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      maximizable: false,
+      minimizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      hasShadow: false,
+      show: false,
+      parent: main,
+      alwaysOnTop: cfg.pinned,
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        backgroundThrottling: false,
+        preload: d.preload,
+      },
+    });
+    dock.setIgnoreMouseEvents(true, { forward: true });
+    interactive = false;
+    dock.loadURL(`${d.url}/?view=dock`);
+    dock.webContents.on('did-finish-load', () => {
+      dock?.webContents.send('widget:state', state);
+      dock?.webContents.send('widget:busy', busy);
+    });
+    dock.once('ready-to-show', () => {
+      if (state.mode === 'widget') dock?.showInactive();
+    });
+    // 마우스 이동 전달(forward)은 페이지가 붙고 창이 보인 뒤에 건 것만 듣는다 — 창을 만들 때 건 것은
+    // 위젯 모드로 시작하면 독이 커서에 반응하지 않았다(측정). 보일 때마다 다시 건다.
+    dock.on('show', () => {
+      if (dock && !dock.isDestroyed() && !interactive) dock.setIgnoreMouseEvents(true, { forward: true });
+    });
+    // 끄는 동안 패널이 따라온다(자리는 dragEnd에서 기억).
+    dock.on('move', () => {
+      if (state.mode === 'widget' && state.panel && main.isVisible()) placePanel();
+    });
+    dock.on('blur', () => dragEnd());
+    // Alt+F4 등으로 독을 닫으면 앱을 끈다(위젯 모드에서 독이 곧 앱이므로).
+    dock.on('closed', () => {
+      dragEnd();
+      dock = null;
+      interactive = false;
+      clearInterval(hitPoll);
+      if (!quitting && state.mode === 'widget') app.quit();
+    });
+  };
+
+  const showDock = () => {
+    if (!dock || dock.isDestroyed()) {
+      createDock();
+      return; // ready-to-show에서 보인다
+    }
+    const cfg = config();
+    placeExact(dock, dockBounds(cfg));
+    dock.setAlwaysOnTop(cfg.pinned);
+    dock.showInactive();
+  };
+
+  // ---- 마우스 받기/통과 -----------------------------------------------------------------------
+  // 화면이 알려 주는 값(dock:interactive)을 바뀔 때만 적용한다. 받는 동안에는 커서가 독 창 밖으로
+  // 나갔는지 0.25초마다 본다 — 화면이 mouseleave를 못 받은 채(독이 옮겨지는 등) 투명 여백이
+  // 클릭을 막고 있는 일이 없게.
+  let interactive = false;
+  let hitPoll: NodeJS.Timeout | undefined;
+  const setInteractive = (on: boolean) => {
+    if (!dock || dock.isDestroyed() || on === interactive) return;
+    interactive = on;
+    if (on) dock.setIgnoreMouseEvents(false);
+    else dock.setIgnoreMouseEvents(true, { forward: true });
+    clearInterval(hitPoll);
+    if (on) {
+      hitPoll = setInterval(() => {
+        if (!dock || dock.isDestroyed()) return clearInterval(hitPoll);
+        const p = screen.getCursorScreenPoint();
+        const b = dock.getBounds();
+        if (p.x < b.x || p.y < b.y || p.x >= b.x + b.width || p.y >= b.y + b.height) setInteractive(false);
+      }, 250);
+    }
+  };
+
+  // ---- 독 끌기 ---------------------------------------------------------------------------------
+  // 손잡이를 누르면(화면이 dock:drag-start) 놓을 때까지(dock:drag-end) 커서를 따라 독을 옮긴다.
+  // -webkit-app-region: drag는 쓰지 않는다 — 마우스 통과(setIgnoreMouseEvents)를 켰다 끄는 투명 창에서는
+  // 눌러도 창이 움직이지 않았다(측정, Electron 42).
+  let drag: { dx: number; dy: number; timer: NodeJS.Timeout } | null = null;
+  const dragStart = () => {
+    if (!dock || dock.isDestroyed() || drag) return;
+    const c = screen.getCursorScreenPoint();
+    const b = dock.getBounds();
+    drag = { dx: c.x - b.x, dy: c.y - b.y, timer: setInterval(dragStep, 8) };
+  };
+  const dragStep = () => {
+    if (!drag || !dock || dock.isDestroyed()) return dragEnd();
+    const c = screen.getCursorScreenPoint();
+    const b = dock.getBounds();
+    const x = c.x - drag.dx;
+    const y = c.y - drag.dy;
+    if (x !== b.x || y !== b.y) dock.setPosition(x, y); // → 'move' → 패널이 따라온다
+  };
+  function dragEnd() {
+    if (!drag) return;
+    clearInterval(drag.timer);
+    drag = null;
+    if (!dock || dock.isDestroyed()) return;
+    let b = dock.getBounds();
+    if (!barVisible(b)) {
+      // 막대가 거의 화면 밖이면 중앙 하단으로
+      placeExact(dock, defaultDockBounds(config().modules.length, screen.getDisplayNearestPoint(screen.getCursorScreenPoint())));
+      b = dock.getBounds();
+    }
+    saveWidget({ position: { x: b.x, y: b.y } });
+    d.broadcastSettings();
+  }
+
+  // ---- 모드 전환 ---------------------------------------------------------------------------
+  const enterWidget = () => {
+    if (state.mode === 'widget') return;
+    appBounds = main.getContentBounds();
+    state = { mode: 'widget', panel: null };
+    main.hide();
+    main.setSkipTaskbar(true); // 작업 표시줄 아이콘은 앱 모드에서만
+    d.writeSettings({ mode: 'widget' });
+    showDock();
+    sendState();
+  };
+
+  const centeredAppBounds = (): Rectangle => {
+    const a = screen.getPrimaryDisplay().workArea;
+    return {
+      x: Math.round(a.x + (a.width - d.appSize.width) / 2),
+      y: Math.round(a.y + (a.height - d.appSize.height) / 2),
+      ...d.appSize,
+    };
+  };
+
+  const toApp = () => {
+    if (state.mode === 'app') return;
+    state = { mode: 'app', panel: null };
+    dragEnd();
+    setInteractive(false);
+    dock?.hide();
+    main.hide();
+    main.setAlwaysOnTop(false);
+    main.setSkipTaskbar(false);
+    main.webContents.setZoomFactor(d.appZoom);
+    placeExact(main, appBounds ?? centeredAppBounds());
+    d.writeSettings({ mode: 'app' });
+    sendState();
+    showWhenRendered();
+  };
+
+  const openPanel = (panel: WidgetPanel) => {
+    if (state.mode !== 'widget' || !panel) return;
+    if (state.panel === panel && main.isVisible()) return fold(); // 같은 아이콘을 다시 누르면 접는다
+    state = { mode: 'widget', panel };
+    placePanel();
+    main.setAlwaysOnTop(config().pinned);
+    sendState();
+    showWhenRendered();
+  };
+
+  const fold = () => {
+    if (state.mode !== 'widget') return;
+    state = { mode: 'widget', panel: null };
+    main.hide();
+    sendState();
+  };
+
+  // ---- 설정 적용 ---------------------------------------------------------------------------
+  const configure = (patch: unknown) => {
+    const p = (patch && typeof patch === 'object' ? patch : {}) as Partial<WidgetConfig>;
+    const prev = config();
+    const next = normalizeWidget({
+      ...prev,
+      ...(typeof p.pinned === 'boolean' ? { pinned: p.pinned } : {}),
+      ...(Array.isArray(p.modules) ? { modules: p.modules } : {}),
+    });
+    if (next.modules.length !== prev.modules.length && dock && !dock.isDestroyed()) {
+      // 아이콘 수가 바뀌면 창 폭이 바뀐다 — 막대 가운데를 그 자리에 둔다.
+      const b = dock.getBounds();
+      const size = dockWindowSize(next.modules.length);
+      const x = Math.round(b.x + (b.width - size.width) / 2);
+      placeExact(dock, { x, y: b.y, ...size });
+      if (next.position) next.position = { x, y: b.y };
+    }
+    d.writeSettings({ widget: next });
+    dock?.setAlwaysOnTop(next.pinned);
+    if (state.mode === 'widget') {
+      main.setAlwaysOnTop(next.pinned);
+      if (state.panel && main.isVisible()) placePanel();
+    }
+    d.broadcastSettings();
+  };
+
+  const resetPosition = () => {
+    saveWidget({ position: null });
+    if (dock && !dock.isDestroyed()) {
+      const n = config().modules.length;
+      placeExact(dock, defaultDockBounds(n, screen.getDisplayMatching(dock.getBounds())));
+      if (state.mode === 'widget' && state.panel && main.isVisible()) placePanel();
+    }
+    d.broadcastSettings();
+  };
+
+  // 모니터를 빼거나 배율이 바뀌어 막대가 화면 밖으로 나가면 중앙 하단으로.
+  const recheckDisplays = () => {
+    if (!dock || dock.isDestroyed() || state.mode !== 'widget') return;
+    if (!barVisible(dock.getBounds())) {
+      placeExact(dock, defaultDockBounds(config().modules.length));
+      if (state.panel && main.isVisible()) placePanel();
+    }
+  };
+  screen.on('display-removed', recheckDisplays);
+  screen.on('display-metrics-changed', recheckDisplays);
+
+  // ---- IPC --------------------------------------------------------------------------------
+  ipcMain.handle('widget:get-state', () => state);
+  ipcMain.on('widget:enter', () => enterWidget());
+  ipcMain.on('widget:to-app', () => toApp());
+  ipcMain.on('widget:open', (_e, panel: unknown) => {
+    if (typeof panel === 'string') openPanel(panel);
+  });
+  ipcMain.on('widget:fold', () => fold());
+  ipcMain.on('widget:rendered', (e) => {
+    if (waitingRender && e.sender === main.webContents) reveal();
+  });
+  ipcMain.handle('widget:configure', (_e, patch) => configure(patch));
+  ipcMain.handle('widget:reset-position', () => resetPosition());
+  // 작업 중인 모듈(본체 화면이 알림) → 독 아이콘 아래 점
+  ipcMain.on('widget:busy', (_e, ids: unknown) => {
+    busy = Array.isArray(ids) ? ids.filter((i): i is string => typeof i === 'string') : [];
+    if (dock && !dock.isDestroyed()) dock.webContents.send('widget:busy', busy);
+  });
+  ipcMain.handle('widget:get-busy', () => busy);
+  // 독 화면: 커서가 막대·메뉴 위면 마우스를 받고, 투명 여백이면 아래 창으로 통과
+  ipcMain.on('dock:interactive', (e, on: unknown) => {
+    if (dock && !dock.isDestroyed() && e.sender === dock.webContents) setInteractive(!!on);
+  });
+  ipcMain.on('dock:drag-start', (e) => {
+    if (dock && !dock.isDestroyed() && e.sender === dock.webContents) dragStart();
+  });
+  ipcMain.on('dock:drag-end', () => dragEnd());
+
+  return {
+    /** 지금 모드 — 첫 표시 판단용 */
+    mode: () => state.mode,
+    /** 실행 시 마지막 모드로 시작 */
+    start(mode: 'app' | 'widget') {
+      if (mode !== 'widget') return;
+      state = { mode: 'widget', panel: null };
+      main.setSkipTaskbar(true);
+      showDock();
+    },
+  };
+}

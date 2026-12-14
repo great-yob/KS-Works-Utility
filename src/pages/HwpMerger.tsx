@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import ResetButton from "../components/ResetButton";
 import LogView, { log, CHIP_BASE, type LogEntry } from "../components/LogView";
+import { useReportBusy } from "../widget/useWidget";
 
 /* ─────────────── 타입 ─────────────── */
 
@@ -128,6 +129,7 @@ export default function HwpMerger() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const busy = status === "merging" || status === "scanning";
+  useReportBusy(busy); // 독의 작업 중 점
   const selected = files.filter((f) => f.checked && f.status === "ok");
   const addLogs = (...entries: LogEntry[]) => setLogs((prev) => [...prev, ...entries]);
 
