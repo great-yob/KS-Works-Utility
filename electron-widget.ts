@@ -78,15 +78,47 @@ export function setupWidget(d: Deps) {
     for (const w of [main, dock]) if (w && !w.isDestroyed()) w.webContents.send('widget:state', state);
   };
 
-  // 최소화했다 복원하면 창이 보이지 않는 테두리만큼 줄어 돌아온다 — 복원할 때마다 화면이 16×8씩 작아졌다
-  // (측정, Electron 42: 1200×800 → 1184×792 → 1168×784; dev·설치본 같음). 폭이 줄면 옵션 설명 같은 한 줄
-  // 글자가 두 줄로 밀린다. 복원 직후 제 크기로 다시 놓는다(자리는 그대로).
-  main.on('restore', () => {
-    if (main.isDestroyed() || main.isMinimized()) return;
+  // ---- 화면 크기 지키기 ----------------------------------------------------------------------
+  // 화면(페이지)은 설계 크기(앱 1200×800, 패널 992×744 × 확대)에서만 줄바꿈이 맞다. 그런데 Windows는 이 창
+  // (테두리 없음 + 불투명 → 보이지 않는 8px 크기 조절 테두리)을 여러 경로에서 창 크기 기준으로 다시 놓아
+  // 화면이 16×8씩 줄어든다: 처음 만들 때, 최소화→복원(1200×800 → 1184×792 → 1168×784, 측정), 그리고
+  // v1.4.9 설치본에서 경로를 모르는 또 하나(측정: 창 1200×800 · 화면 1184×792). 경로마다 막던 것을 그만두고
+  // 크기가 바뀌거나 보일 때마다 같은 검사를 한다:
+  //  1) 설계 크기가 아니면 제 크기로 다시 놓는다(자리는 그대로).
+  //  2) 그래도 다르면 화면 확대를 실제 크기에 맞춘다 — 페이지는 늘 설계 크기로 그려져 글자가 밀리지 않는다.
+  // 이 창은 사용자가 크기를 바꿀 수 없으니(resizable: false) 크기 변화는 모두 우리 것 아니면 Windows 것이다.
+  const target = (): { bounds: Rectangle; zoom: number } | null => {
     const cb = main.getContentBounds();
-    if (state.mode === 'app') placeExact(main, { x: cb.x, y: cb.y, ...d.appSize });
-    else if (state.panel) placeExact(main, panelLayout(state.panel).bounds);
-  });
+    if (state.mode === 'app') return { bounds: { x: cb.x, y: cb.y, ...d.appSize }, zoom: d.appZoom };
+    if (state.panel) return panelLayout(state.panel);
+    return null;
+  };
+  // 배율 125·150%에서는 DIP 반올림으로 1px 어긋날 수 있다 — 1px까지는 맞은 것으로, 다시 놓기는 0.5초에 한 번
+  // (놓기가 또 resize를 부르므로, 끝내 안 맞는 경우 끝없이 다시 놓지 않게).
+  const off = (a: number, b: number) => Math.abs(a - b) > 1;
+  let lastPlace = 0;
+  const keepSize = () => {
+    if (main.isDestroyed() || main.isMinimized() || !main.isVisible()) return;
+    const t = target();
+    if (!t) return;
+    let cb = main.getContentBounds();
+    const wrong = () => off(cb.width, t.bounds.width) || off(cb.height, t.bounds.height);
+    if (wrong() && Date.now() - lastPlace > 500) {
+      lastPlace = Date.now();
+      placeExact(main, t.bounds);
+      cb = main.getContentBounds();
+    }
+    const zoom = wrong() ? t.zoom * Math.min(cb.width / t.bounds.width, cb.height / t.bounds.height) : t.zoom;
+    if (Math.abs(main.webContents.getZoomFactor() - zoom) > 0.0005) main.webContents.setZoomFactor(zoom);
+  };
+  let keepTimer: NodeJS.Timeout | undefined;
+  const keepSizeSoon = () => {
+    clearTimeout(keepTimer);
+    keepTimer = setTimeout(keepSize, 30);
+  };
+  main.on('restore', keepSize);
+  main.on('show', keepSizeSoon);
+  main.on('resize', keepSizeSoon);
 
   // ---- 독 위치 -----------------------------------------------------------------------
   const barRect = (b: Rectangle): Rectangle => ({
