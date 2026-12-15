@@ -1,7 +1,7 @@
 {
   "name": "ks-works-utility",
   "private": true,
-  "version": "1.4.8",
+  "version": "1.4.9",
   "description": "KS-Works 사내 유틸리티 포털",
   "author": "kim daekyung",
   "type": "module",
@@ -50,7 +50,8 @@
   "main": "dist/electron-main.cjs",
   "build": {
     "appId": "com.ksworks.utility",
-    "productName": "KS-Works-Utility",
+    "productName": "KS-Utility",
+    "executableName": "KS-Works-Utility",
     "directories": {
       "output": "release_build"
     },
@@ -86,7 +87,7 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": false,
       "deleteAppDataOnUninstall": false,
-      "artifactName": "${productName}-Setup.${ext}"
+      "artifactName": "KS-Works-Utility-Setup.${ext}"
     }
   }
 }
