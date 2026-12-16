@@ -570,28 +570,20 @@ def convert_single(file_path, output_dir, dpi, uppercase_ext):
 
 def main():
     parser = argparse.ArgumentParser(description="Image Converter Worker")
-    parser.add_argument("--input", required=False, help="Input file path")
-    parser.add_argument("--input-json", required=False, help="Path to JSON file containing array of input paths")
+    parser.add_argument("--input-json", required=True, help="Path to JSON file containing array of input paths")
     parser.add_argument("--output", required=True, help="Output directory path")
     parser.add_argument("--dpi", type=int, default=300, help="Output DPI")
     parser.add_argument("--uppercase", action="store_true", help="Use .JPEG instead of .jpg")
-    
+
     args = parser.parse_args()
-    
+
     output_dir = Path(args.output)
     dpi = args.dpi
     uppercase_ext = args.uppercase
-    
-    paths = []
-    if args.input_json:
-        with open(args.input_json, "r", encoding="utf-8") as f:
-            paths = json.load(f)
-    elif args.input:
-        paths = [args.input]
-    else:
-        print(json.dumps({"error": "Either --input or --input-json must be provided"}))
-        sys.exit(1)
-        
+
+    with open(args.input_json, "r", encoding="utf-8") as f:
+        paths = json.load(f)
+
     wmf_files = [p for p in paths if Path(p).suffix.lower() in (".wmf", ".emf")]
     normal_files = [p for p in paths if Path(p).suffix.lower() not in (".wmf", ".emf")]
     

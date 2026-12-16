@@ -21,8 +21,8 @@ gh auth status            # great-yob 로그인 + 'repo' scope
 gh release list --limit 100
 ```
 
-- **멈춤 조건**: main이 아님 / origin보다 behind / gh 미로그인. (gh가 안 되면 대안은
-  사용자가 직접 `.\release.local.ps1` 실행 — 토큰이 든 gitignore 파일, 내용 출력 금지.)
+- **멈춤 조건**: main이 아님 / origin보다 behind / gh 미로그인. (gh가 안 되면 사용자에게
+  `gh auth login`을 부탁한다. 토큰을 평문 파일에 두던 `release.local.ps1`은 2026-12-16에 없앴다.)
 
 ## 1. 버전 정하기
 
@@ -55,17 +55,19 @@ git diff --stat $LAST
 | `resources/cover/**`, `resources/hwp_automation/**` | 없음 (그대로 배포됨) |
 
 해당 exe가 변경 목록(`git diff --stat $LAST`)에 없거나 소스보다 mtime이 오래됐으면 다시 빌드한다.
-hwp_worker는 **spec 파일로** 빌드한다 — hidden import 목록의 기준은 `python_worker/hwp_worker.spec`
+두 워커 모두 **spec 파일로**(onedir) 빌드한다 — 명령줄 `--onefile`/`--hidden-import`로 빌드하면 spec이 onefile로 덮어써진다. hwp_worker는 — hidden import 목록의 기준은 `python_worker/hwp_worker.spec`
 이다(명령줄에 목록을 다시 적지 말 것: 예전 이 스킬의 목록은 hwp_cellfill·hwp_cover·hwp_topdf·ps_stitch·
 pypdfium2가 빠진 채 남아 있었다). 새 모듈을 함수 안에서 import 했다면 spec과 `build_hwp_worker.bat` 양쪽에
 먼저 추가한다. pypdfium2는 5.15.2여야 한다(`python -m pip show pypdfium2`).
 
 ```bash
 cd python_worker
-python -m PyInstaller --noconfirm --onefile --console --name image_worker --distpath dist worker.py > "$SCRATCH/build_img.log" 2>&1
+python -m PyInstaller --noconfirm --distpath dist image_worker.spec > "$SCRATCH/build_img.log" 2>&1
 python -m PyInstaller --noconfirm --distpath dist hwp_worker.spec > "$SCRATCH/build_hwp.log" 2>&1
-cp dist/image_worker.exe ../resources/image_worker/image_worker.exe
-cp dist/hwp_worker.exe   ../resources/hwp_worker/hwp_worker.exe
+# onedir: 폴더(exe + _internal/)를 통째로 바꾼다. 커밋할 때도 폴더째 stage (git add resources/<워커>/)
+rm -rf ../resources/image_worker ../resources/hwp_worker
+cp -r dist/image_worker ../resources/image_worker
+cp -r dist/hwp_worker   ../resources/hwp_worker
 ```
 
 새로 만든 hwp_worker.exe는 실제 문서 하나로 스모크 테스트한다(`D:\작업방` 아래 작은 .hwp):

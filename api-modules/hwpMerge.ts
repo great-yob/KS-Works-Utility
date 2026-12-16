@@ -46,8 +46,8 @@ function uniqueOutputPath(folder: string, ext: string): string {
 }
 
 /**
- * 워커와, 워커가 COM으로 띄운 한글을 끝낸다. PyInstaller onefile은 부트로더 아래에
- * 실제 프로세스가 하나 더 있어 트리째(/T) 끝내야 한다. 한글은 COM이 띄워 워커의 자식이
+ * 워커와, 워커가 COM으로 띄운 한글을 끝낸다. 워커가 정리용으로 자기 자신을 한 번 더 띄우므로
+ * 트리째(/T) 끝낸다(onefile 시절엔 부트로더 아래 실제 프로세스도 있었다). 한글은 COM이 띄워 워커의 자식이
  * 아니므로, 워커가 알려 준 PID(hwpPid 이벤트)로 따로 끝낸다 — 사용자가 연 한글은 건드리지
  * 않는다.
  */
