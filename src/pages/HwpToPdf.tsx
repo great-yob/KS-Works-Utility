@@ -378,6 +378,10 @@ export default function HwpToPdf() {
           if (data.groups) lines.push(log("조각", `찢어진 그림 ${data.groups}개 합침`, "success"));
           if (data.grads) lines.push(log("조각", `그러데이션 ${data.grads}개 이음매 없앰`, "success"));
           if (data.alphas) lines.push(log("투명", `투명도 ${data.alphas}개 바로잡음`, "success"));
+          // 2022의 HFT 글자: 가는 가로줄 수만 개(줄무늬) → 채운 경로 하나(ps_stitch._strokes). 빠른 방식(HftMode)의
+          // 투명 비트맵 글자를 색 마스크로 바꾼 것(_xors)은 늘 하는 일이라 알리지 않고, 못 바꾼 것만 알린다.
+          if (data.glyphs) lines.push(log("글자", `줄무늬 글자 ${data.glyphs}곳 바로잡음${pageList(data.glyphPages)}`, "success"));
+          if (data.glyphSkipped) lines.push(log("글자", `HFT 글자 ${data.glyphSkipped}곳 바로잡지 못함`, "warn"));
           if (data.skipped) {
             const where = pageList(data.skippedPages);
             const why = data.message ? ` — ${data.message}` : "";

@@ -35,6 +35,11 @@ KS-AutoCover의 topdf.py(완성 표지 → PDF, 2026-11-30 ~ 12-02 한글 2010 +
     단위로 그대로, '윤곽선'은 드라이버 영역 1바이트만 바뀐다(경성인쇄용 등 다른 설정은 그대로).
     되돌리지 못하고 끝난 경우(강제 종료 등)를 위해 바꾸기 전 값을 파일로 남겨 두고, 다음 변환이 시작할 때
     설정이 우리가 바꾼 그대로면 되돌립니다.
+  * **한글 2022의 HFT 글꼴**: 기본으로는 글자를 1200 dpi 가로줄 수만 개로 그려 느리고(4쪽 100 s) 줄무늬로
+    찢기므로, 2022로 인쇄하는 동안 그 프린터의 'HFT를 다른 방법으로 인쇄'를 켭니다(HftMode — 14 s). 그렇게 온
+    투명 비트맵 글자는 ps_stitch._xors가 바로잡습니다. 되돌리기·비정상 종료 대비는 FontMode와 같습니다.
+  * **한글 2010 + 2022에서 저장한 HWPX**: 2010은 그림 자르기(imgClip)의 right·top을 바꿔 읽어 잘라 쓴 그림이
+    빈칸이 되므로, 그 값을 2010 순서로 바꾼 사본을 열어 인쇄합니다(hwpx_for_2010).
   * 진행은 NDJSON 이벤트로, 취소는 작업 폴더의 취소 표시 파일로 받습니다 — 강제 종료하면 인쇄 기본 설정을
     되돌릴 기회가 없습니다(서버는 한참 기다린 뒤에만 강제 종료).
 
@@ -78,6 +83,7 @@ VERSIONS = (("2010", 8), ("2007", 7), ("2022", 12))
 # 그림 효과 회색조), 2022도 큰 그림 상당수를 같은 3 MiB 띠로 나눠 보내 PDF에서 찢어졌다(2026-12-16 실측 —
 # 2010만 확인하던 v1.5.1까지는 2007·2022 결과가 찢어진 채 나갔다). 1차 PDF에 의심되는 쪽이 없으면 PS는 읽지 않는다.
 STITCH_SUFFIX = "-stitch"               # 작업 폴더의 합친 PS·PDF 이름 꼬리
+PRE_SUFFIX = "-pre"                     # 1차 변환 전에 HFT 글자를 바꾼 PS(_Distiller._unxor)
 
 # 멈춤 = STALL_TIMEOUT 동안 진척이 전혀 없음(파일당 제한 시간이 아님 — 그림 많은 문서는 몇 분씩 인쇄한다).
 STALL_TIMEOUT = 60                      # 초
@@ -107,6 +113,11 @@ FONT_LABELS = {"psk:Automatic": "자동", "psk:DownloadAsOutlineFont": "윤곽�
 TT_FEATURE = "psk:PageTrueTypeFontMode"
 DEVMODE_BACKUP = "adobe-pdf-devmode.json"
 
+# 한글 2022 '프린터 별 고급 선택 사항'(인쇄 › 고급 › 프린터 별 고급 선택 사항)이 저장되는 곳: 프린터 이름 값(DWORD)
+HFT_FLAGS_KEY = r"Software\Hnc\Shared\{major}.0\Print Setting\Flags"
+HFT_OTHER_WAY = 0x8                     # 'HFT를 다른 방법으로 인쇄' (HftMode)
+HFT_BACKUP = "hwp-hft-flags.json"
+
 _out_lock = threading.Lock()
 
 
@@ -130,6 +141,7 @@ class Result:
         self.target = None          # 고른 PDF 이름
         self.printed = None         # 한글이 인쇄를 마친 때(monotonic)
         self.ps = None              # 한글이 인쇄한 PostScript(작업 폴더)
+        self.pre = None             # 1차 변환에 쓴, 글자를 미리 바꾼 PS(ps_stitch.unxor — 2022 HFT) 또는 None
         self.tries = 0
         self.paper = None           # 첫 구역 용지 (폭, 높이) HWPUNIT — 만든 PDF의 판형 확인용
         self.pages = 0              # 문서 쪽 수(한글 PageCount, 모르면 0)
@@ -678,6 +690,108 @@ class FontMode:
         return False
 
 
+class HftMode:
+    """with 블록 동안 한글 2022의 Adobe PDF '프린터 별 고급 선택 사항' 중 'HFT를 다른 방법으로 인쇄'를 켜고,
+    끝나면 원래대로 되돌립니다(값이 없었으면 지움). 2026-12-16 실측(425체계 보고서 4쪽, 한글 2022):
+      * 끔(기본): HFT 글꼴(한양신명조·한양중고딕 …)을 1200 dpi 가로줄 수만 개로 그린다(ps_stitch._strokes) —
+        인쇄 80 s · 전체 100 s, PDF에서 글자가 줄무늬로 찢기고 뷰어에서 굵게 번진다(사용자 신고).
+      * 켬: 글자 덩어리마다 투명 비트맵 세 장 — 인쇄 1.6 s · 전체 14 s. 다만 PostScript에 ROP가 없어 그림이
+        불투명하게 덮인다(색 바탕 위 흰 글자 → 흰 네모) → ps_stitch._xors가 색 마스크로 바로잡는다.
+        결과 모양·굵기는 2010(HFT를 Type 1 글꼴로 보냄)과 같다(pdfium 432 dpi·Acrobat 200% 비교).
+      * 다른 비트(1·2·4·16)는 이 문서에서 PS가 바이트 수까지 같았다(인쇄 시간도 그대로).
+    2022는 이 값을 **인쇄할 때마다** 읽는다(띄운 뒤에 바꿔도 적용 — 실측) — 그래서 이 블록 동안 사용자가 직접
+    2022로 Adobe PDF에 인쇄해도 켜진 채다(FontMode와 같은 사정). 끝낼 때 되써넣지는 않는다(실측).
+    2010·2007은 HFT를 글꼴로 보내므로 바꾸지 않는다. 바꾸지 못해도 변환은 한다(줄 방식 — 느리지만
+    _strokes가 글자를 바로잡음). 되돌리지 못하고 끝난 경우를 위해 FontMode처럼 바꾸기 전 값을 파일로 남긴다."""
+
+    def __init__(self, major):
+        self.key = HFT_FLAGS_KEY.format(major=major) if major == 12 else None
+        self.before = None          # 원래 값(없었으면 None)
+        self.applied = None
+        self.changed = False
+        self.on = False             # 이 블록 동안 켜져 있음(우리가 켰거나 이미 켜져 있었음)
+        self.message = ""
+        self.restore_failed = False
+
+    @staticmethod
+    def _backup_path() -> str:
+        return os.path.join(_install_dir(), HFT_BACKUP)
+
+    @staticmethod
+    def _restore(key: str, before, applied) -> bool:
+        """값이 아직 우리가 넣은 그대로일 때만 원래대로(사용자가 그사이 바꿨으면 그대로 둔다)."""
+        try:
+            k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE)
+        except FileNotFoundError:
+            return True
+        with k:
+            try:
+                now, typ = winreg.QueryValueEx(k, PRINTER)
+            except FileNotFoundError:
+                return True
+            if typ != winreg.REG_DWORD or now != applied:
+                return True
+            if before is None:
+                winreg.DeleteValue(k, PRINTER)
+            else:
+                winreg.SetValueEx(k, PRINTER, 0, winreg.REG_DWORD, before)
+        return True
+
+    @staticmethod
+    def recover():
+        """지난번에 되돌리지 못하고 끝났다면 되돌린다."""
+        path = HftMode._backup_path()
+        if not os.path.isfile(path):
+            return
+        try:
+            with open(path, encoding="utf-8") as fp:
+                saved = json.load(fp)
+            HftMode._restore(saved["key"], saved.get("before"), saved["applied"])
+            os.remove(path)
+        except Exception:
+            pass
+
+    def __enter__(self):
+        HftMode.recover()
+        if self.key is None:
+            return self
+        try:
+            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, self.key, 0,
+                                    winreg.KEY_QUERY_VALUE | winreg.KEY_SET_VALUE) as k:
+                try:
+                    before, typ = winreg.QueryValueEx(k, PRINTER)
+                except FileNotFoundError:
+                    before, typ = None, winreg.REG_DWORD
+                if typ != winreg.REG_DWORD:
+                    raise OSError("설정 값 형식이 다릅니다")
+                if before is not None and before & HFT_OTHER_WAY:
+                    self.on = True
+                    return self                     # 사용자가 이미 켜 둠
+                applied = (before or 0) | HFT_OTHER_WAY
+                os.makedirs(_install_dir(), exist_ok=True)
+                with open(self._backup_path(), "w", encoding="utf-8") as fp:
+                    json.dump({"key": self.key, "before": before, "applied": applied}, fp)
+                winreg.SetValueEx(k, PRINTER, 0, winreg.REG_DWORD, applied)
+                self.before, self.applied, self.changed = before, applied, True
+                self.on = True
+        except Exception as e:
+            self.message = str(e) or type(e).__name__
+            try:
+                os.remove(self._backup_path())
+            except OSError:
+                pass
+        return self
+
+    def __exit__(self, *exc):
+        if self.changed:
+            try:
+                self._restore(self.key, self.before, self.applied)
+                os.remove(self._backup_path())
+            except Exception:
+                self.restore_failed = True
+        return False
+
+
 # ─────────────────────────────────────────
 # Acrobat이 PDF 경로를 찾는 곳 — 예전 방식(v1.4.1까지)이 남긴 항목 정리용(pdf_cleanup)
 # ─────────────────────────────────────────
@@ -728,6 +842,91 @@ def _remove(path: str):
         os.remove(path)
     except OSError:
         pass
+
+
+# ─────────────────────────────────────────
+# 한글 2010이 HWPX 그림 자르기를 거꾸로 읽는 것 (2026-12-16 실측)
+# ─────────────────────────────────────────
+# HWPX의 <hp:imgClip left right top bottom>을 2010은 이진 순서(left, top, right, bottom)대로 앞에서부터 채워
+# 쓰고 읽는다 — right 자리에 top, top 자리에 right. 2022는 이름대로 쓴다. 그래서 2022에서 저장한 HWPX를 2010으로
+# 인쇄하면 잘라 쓴 그림이 통째로 빈칸이 된다(위쪽을 2217 자른 BRICS 지도: 2010 left=0 right=2217 top=53580 →
+# 빈칸). 자르지 않은 그림은 2010이 어긋난 값(오른쪽 ≤ 왼쪽)을 '안 자름'으로 보아 멀쩡했다. 확인한 것:
+#  · 같은 문서를 2022가 .hwp로 저장 → 2010 인쇄 정상 / 2010이 HWPX를 열어 .hwp로 저장 → 빈칸(읽을 때 이미 틀림)
+#  · 2010이 저장한 HWPX: 같은 그림이 left=0 right=2217 top=53580 bottom=43090 (자르지 않은 그림은 0 0 W H),
+#    imgDim 없음 · version.xml appVersion "8, 5, 8, …" xmlVersion 1.1 (2022는 "12, 0, 0, …" 1.5)
+#  · 원본 HWPX에서 잘라 쓴 그림의 imgClip만 right·top을 맞바꿔 2010으로 인쇄 → 2022 .hwp를 2010이 인쇄한 PDF와
+#    4쪽 모두 픽셀까지 같음. cellMargin·inMargin·outMargin 같은 다른 네 값 요소는 두 버전이 똑같이 쓴다.
+# 그래서 2010으로 HWPX를 열 때, 2010(주 버전 ≤ 8)이 쓴 파일이 아니고 잘라 쓴 그림이 있으면, 그 imgClip의 right·top을
+# 바꾼 사본을 작업 폴더에 (같은 파일 이름 — 인쇄 작업을 이름으로 찾는다) 만들어 그것을 연다.
+_IMG_CLIP = re.compile(rb"<(?:[\w.-]+:)?imgClip\b([^>]*)>")
+_CLIP_ATTR = re.compile(rb'\b(left|right|top|bottom)="(-?\d+)"')
+_IMG_DIM = re.compile(rb'<(?:[\w.-]+:)?imgDim\b[^>]*?\bdimwidth="(\d+)"[^>]*?\bdimheight="(\d+)"')
+_APP_VERSION = re.compile(rb'\bappVersion="\s*(\d+)')
+
+
+def clips_for_2010(xml: bytes):
+    """section XML에서 잘라 쓴 그림(이름대로 읽은 imgClip ≠ 원본 크기 imgDim)의 right·top을 맞바꾼 것과 그 수."""
+    count = 0
+
+    def fix(m):
+        nonlocal count
+        v = dict(_CLIP_ATTR.findall(m.group(1)))
+        if len(v) < 4:
+            return m.group(0)
+        # 같은 그림의 imgDim은 inMargin 하나 뒤(2022) — 다음 그림 것을 잡지 않게 가까이서만
+        dim = _IMG_DIM.search(xml, m.end(), m.end() + 600)
+        if dim and _IMG_CLIP.search(xml, m.end(), dim.start()):
+            dim = None
+        if dim is None:                             # 원본 크기를 모름: 바꿔서 달라지면 바꾼다(2010식 '안 자름'도 됨)
+            crop = v[b"right"] != v[b"top"]
+        else:
+            crop = (v[b"left"], v[b"top"], v[b"right"], v[b"bottom"]) != (b"0", b"0", dim.group(1), dim.group(2))
+        if not crop:
+            return m.group(0)
+        count += 1
+        swap = {b"right": v[b"top"], b"top": v[b"right"]}
+        attrs = _CLIP_ATTR.sub(lambda a: a.group(1) + b'="' + swap.get(a.group(1), a.group(2)) + b'"', m.group(1))
+        return m.group(0)[:m.start(1) - m.start(0)] + attrs + m.group(0)[m.end(1) - m.start(0):]
+
+    return _IMG_CLIP.sub(fix, xml), count
+
+
+def hwpx_for_2010(src: str, folder: str):
+    """2010으로 열 HWPX의 imgClip을 2010 읽는 순서로 바꾼 사본 경로 — 필요 없거나 못 만들면 None(원본을 연다)."""
+    import shutil
+    import zipfile
+    try:
+        if not zipfile.is_zipfile(src):
+            return None
+        with zipfile.ZipFile(src) as z:
+            names = z.namelist()
+            if "version.xml" in names:
+                app = _APP_VERSION.search(z.read("version.xml"))
+                if app and int(app.group(1)) <= 8:
+                    return None                     # 2010(이하)이 쓴 파일 — 이미 2010 순서
+            patched = {}
+            for n in names:
+                if n.startswith("Contents/section") and n.endswith(".xml"):
+                    xml, count = clips_for_2010(z.read(n))
+                    if count:
+                        patched[n] = xml
+            if not patched:
+                return None
+            os.makedirs(folder, exist_ok=True)
+            out = os.path.join(folder, os.path.basename(src))
+            with zipfile.ZipFile(out, "w") as w:
+                for info in z.infolist():          # mimetype(무압축)이 맨 앞 — 순서·압축 방식 그대로
+                    zi = zipfile.ZipInfo(info.filename, info.date_time)
+                    zi.compress_type = info.compress_type
+                    zi.external_attr = info.external_attr
+                    if info.filename in patched:
+                        w.writestr(zi, patched[info.filename])
+                    else:
+                        with z.open(info) as s, w.open(zi, "w", force_zip64=info.file_size > 0x7FFF0000) as d:
+                            shutil.copyfileobj(s, d, 1 << 20)
+        return out
+    except Exception:
+        return None
 
 
 def distiller_error(log_path: str) -> str:
@@ -820,6 +1019,7 @@ class _Distiller(threading.Thread):
                     self.current = r
                 pdf = os.path.splitext(r.ps)[0] + ".pdf"
                 ok, error = False, ""
+                r.pre = self._unxor(r) if b.hft else None
                 try:
                     if dist is None:
                         dist = win32com.client.dynamic.Dispatch("PdfDistiller.PdfDistiller")
@@ -827,7 +1027,12 @@ class _Distiller(threading.Thread):
                             dist.bShowWindow = 0
                         except Exception:
                             pass
-                    ok = dist.FileToPDF(r.ps, pdf, b.settings or "") == 1 and pdf_finished(pdf)
+                    ok = dist.FileToPDF(r.pre or r.ps, pdf, b.settings or "") == 1 and pdf_finished(pdf)
+                    if not ok and r.pre:            # 바꾼 PS가 원인일 수도 — 원래 PS로 한 번 더
+                        _remove(r.pre)
+                        r.pre = None
+                        _remove(pdf)
+                        ok = dist.FileToPDF(r.ps, pdf, b.settings or "") == 1 and pdf_finished(pdf)
                 except Exception as e:
                     dist = None
                     error = f"Acrobat Distiller를 쓸 수 없습니다 — {type(e).__name__}"
@@ -858,6 +1063,25 @@ class _Distiller(threading.Thread):
 
     STITCH_TRIES = 3                    # 확인에 실패한 그림을 빼고 다시 합치는 횟수(첫 시도 포함)
 
+    def _unxor(self, r):
+        """2022 HFT 빠른 방식의 투명 비트맵 글자를 1차 변환 전에 색 마스크로(ps_stitch.unxor) → 바꾼 PS 경로
+        또는 None(바꿀 것 없음·오류 — 원래 PS로). 바꾸는 동안 Distiller 멈춤 감시가 걸리지 않게 신호를 준다."""
+        b = self.batch
+        out = os.path.splitext(r.ps)[0] + PRE_SUFFIX + ".ps"
+
+        def beat():
+            b.dist_since = time.monotonic()
+        try:
+            import ps_stitch
+            done, _left = ps_stitch.unxor(r.ps, out, beat)
+        except Exception:
+            done = 0
+        beat()
+        if done:
+            return out
+        _remove(out)
+        return None
+
     def _stitch(self, dist, r, pdf: str) -> str:
         """한글이 띠로 나눠 보내 PDF에서 찢어진 그림만 PS에서 한 장으로 합쳐 다시 변환한다(ps_stitch).
         찢어진 그림이 없으면 아무것도 하지 않는다. 실패는 그림 단위로 건너뛴다(2026-12-14 — 예전엔 한 장이
@@ -887,6 +1111,7 @@ class _Distiller(threading.Thread):
 
         skipped = {}                                # key → (쪽 0부터, 이유) — 찢어진 채로 둔 그림
         alpha_keys = set()                          # 투명 무늬(ps_stitch._dithers)의 key — 그림과 따로 알린다
+        glyph_keys = set()                          # 2022의 HFT 글자(줄 _strokes · 투명 비트맵 _xors)의 key — 이것도 따로
         merged, result, fatal, jpeg = [], pdf, "", True
         try:
             import ps_stitch
@@ -901,13 +1126,16 @@ class _Distiller(threading.Thread):
             while tries < self.STITCH_TRIES:
                 tries += 1
                 failed = []
-                merged = ps_stitch.stitch(r.ps, pdf, out_ps, beat, step, jpeg=jpeg,
+                merged = ps_stitch.stitch(r.pre or r.ps, pdf, out_ps, beat, step, jpeg=jpeg,
                                           skip=set(skipped), failed=failed, alpha=alpha_off, veils=veils)
                 for f in failed:
                     skipped[f["key"]] = (f["page"], f["reason"])
                     if f.get("alpha"):
                         alpha_keys.add(f["key"])
+                    if f.get("glyph"):
+                        glyph_keys.add(f["key"])
                 alpha_keys.update(t["key"] for t in merged if t.get("alpha"))
+                glyph_keys.update(t["key"] for t in merged if t.get("stroke") or t.get("xor"))
                 if not merged:
                     break                           # 합칠 것이 없음(처음부터 없거나 모두 건너뜀)
                 beat()
@@ -947,11 +1175,14 @@ class _Distiller(threading.Thread):
             merged = []
         if not merged and not skipped and not fatal:
             return pdf                              # 찢어진 그림 없음
-        grads = sum(1 for t in merged if t.get("grad"))      # 그러데이션 띠를 그림 한 장으로 바꾼 것
+        grads = sum(1 for t in merged if t.get("grad"))      # 그러데이션 띠·동심원을 그림 한 장으로 바꾼 것
         alphas = sum(1 for t in merged if t.get("alpha"))    # 바둑판 무늬를 진짜 투명으로 바꾼 것
-        groups, pieces = len(merged) - grads - alphas, sum(t["pieces"] for t in merged)
-        torn = {k: v for k, v in skipped.items() if k not in alpha_keys}
+        glyphs = sum(1 for t in merged if t.get("stroke"))   # 줄로 그린 글자 덩어리를 경로 하나로 바꾼 것
+        hft = sum(1 for t in merged if t.get("xor"))         # 투명 비트맵 글자(HftMode가 고른 방식) — 알리지 않음
+        groups, pieces = len(merged) - grads - alphas - glyphs - hft, sum(t["pieces"] for t in merged)
+        torn = {k: v for k, v in skipped.items() if k not in alpha_keys and k not in glyph_keys}
         flat = {k: v for k, v in skipped.items() if k in alpha_keys}
+        lines = {k: v for k, v in skipped.items() if k in glyph_keys}
 
         def why(left):
             reasons = []
@@ -966,13 +1197,15 @@ class _Distiller(threading.Thread):
              skipped=len(torn), skippedPages=sorted({pg + 1 for pg, _ in torn.values()}),
              message=why(torn) if torn or not flat else "",
              alphaSkipped=len(flat), alphaPages=sorted({pg + 1 for pg, _ in flat.values()}),
-             alphaMessage=why(flat) if flat else "")
+             alphaMessage=why(flat) if flat else "",
+             glyphs=glyphs, glyphPages=sorted({t["page"] + 1 for t in merged if t.get("stroke")}),
+             glyphSkipped=len(lines))
         return result
 
     @staticmethod
     def _clean(r):
         base = os.path.splitext(r.ps)[0]
-        for b in (base, base + STITCH_SUFFIX):
+        for b in (base, base + STITCH_SUFFIX, base + PRE_SUFFIX):
             for ext in (".ps", ".log", ".pdf"):
                 _remove(b + ext)
 
@@ -1391,8 +1624,22 @@ class _Worker:
         return hwp
 
     def _convert(self, hwp, r: Result):
+        copy = None
+        if self.batch.engine.get("major") == 8:          # .hwp라도 내용이 HWPX(zip)일 수 있다
+            copy = hwpx_for_2010(r.src, os.path.join(self.batch.work_dir, f"x{r.index}-{r.tries}"))
+        try:
+            self._print(hwp, r, copy or r.src)
+        finally:
+            if copy:
+                _remove(copy)
+                try:
+                    os.rmdir(os.path.dirname(copy))
+                except OSError:
+                    pass
+
+    def _print(self, hwp, r: Result, path: str):
         self._busy()
-        if not hwp.Open(r.src, "", OPEN_ARG):
+        if not hwp.Open(path, "", OPEN_ARG):
             raise PdfError("한글이 파일을 열지 못했습니다")
 
         act = hwp.CreateAction("PageSetup")
@@ -1499,6 +1746,7 @@ class _Batch:
         self.taken = taken                      # 이 묶음이 고른 PDF 이름(place_pdf가 이어 씀)
         self.taken_lock = threading.Lock()
         self.distiller = _Distiller(self)
+        self.hft = False                        # convert_many가 정함(HftMode.on)
 
     # ── self.cv를 쥔 채로 ──
 
@@ -1766,7 +2014,7 @@ class _Batch:
                     self._release_job()
 
 
-def convert_many(files: list, engine: dict, cancel_file: str = "") -> list:
+def convert_many(files: list, engine: dict, cancel_file: str = "", hft: bool = False) -> list:
     results, seen, taken = [], set(), set()
     for f in files:
         src = os.path.abspath(str(f))
@@ -1797,6 +2045,7 @@ def convert_many(files: list, engine: dict, cancel_file: str = "") -> list:
         settings = None
     work_dir = make_work_dir(cancel_file)
     batch = _Batch(results, engine, threading.Event(), cancel_file, settings, work_dir, taken)
+    batch.hft = hft                             # 2022 HFT 빠른 방식이 켜짐 — 1차 변환 전에 글자를 바꾼다
     try:
         batch.run()
     finally:
@@ -1846,7 +2095,12 @@ def run_pdf(job: dict) -> int:
              before=FONT_LABELS.get(fm.before or "", fm.before or ""),
              changed=fm.changed, ok=fm.ok, message=fm.message)
         if fm.ok:
-            results = convert_many(files, engine, cancel_file)
+            with HftMode(engine["major"]) as hm:
+                if hm.message:
+                    emit("warn", message=f"한글 2022 HFT 인쇄 방식을 바꾸지 못함 — 느리게 변환 ({hm.message})")
+                results = convert_many(files, engine, cancel_file, hft=hm.on)
+            if hm.restore_failed:
+                emit("warn", message="한글 2022 HFT 인쇄 설정을 원래대로 되돌리지 못함 — 다음 변환 때 되돌림")
     if fm.restore_failed:
         emit("warn", message="Adobe PDF 트루타입 옵션을 원래대로 되돌리지 못함 — 다음 변환 때 되돌림")
     # 우리가 직접 띄운 한글이 남았으면 정리(사용자가 연 한글은 부모가 이 프로세스가 아니다)
@@ -1872,6 +2126,7 @@ def pdf_cleanup(job: dict) -> int:
     그중에서도 변환한 문서가 있던 폴더의 .pdf를 가리키는 것만이다. 같은 키에 Acrobat이 쌓아 두는
     다른 값(작업 번호 ↔ PDF 경로 기록 등)은 건드리지 않는다."""
     FontMode.recover()
+    HftMode.recover()
     folders = {os.path.normcase(os.path.dirname(os.path.abspath(str(f)))) for f in job.get("files") or []}
 
     def ours(value) -> bool:

@@ -754,6 +754,416 @@ def _band_paths(paths) -> bool:
 
 
 # ─────────────────────────────────────────
+# 원형(동심) 그러데이션 (2026-12-16)
+# ─────────────────────────────────────────
+# 원형 그러데이션(개체 속성 › 채우기 › 그러데이션 › 원형)은 띠가 아니라 **한가운데로 갈수록 작아지는 원**
+# (베지어 4개) 수십 개로 온다 — 겹마다 `: x y w h rc N <원> C [색 공간] <색> scol O ;` (O = eofill, 잘라내기 =
+# 개체 상자 ∩ 원의 외접 사각형, 한 잘라내기 안에 원이 둘 들어오기도 함). 바깥 원부터 칠하고 그 위에 작은 원을
+# 덮어 칠하므로 PDF에서는 원 경로 수십 개 — 사용자 신고(2026-12-16, 425체계 보고서 표지 1쪽의 막대 3개,
+# 2010·2022 같음): "그러데이션 찢어짐" — Acrobat 개체 선택에서 겹친 원 150개로 보임. 선형 띠와 같이 한 장으로
+# 바꾼다: 칠한 차례대로 겹을 그린 색 번호 그림(8비트 Indexed — 무손실, 겹 수 ≤ 256) 한 장을 첫 겹의 잘라내기
+# ∩ 첫 원으로 잘라 그린다(바깥 테두리는 원래 경로 그대로). 화소 = 1200 dpi 장치 단위 하나(큰 개체만
+# RING_PIXELS를 넘지 않게 넓힘). 마지막 겹은 _grad_unit처럼 원래대로 남긴다(뒤 내용이 쓰는 colspABC).
+# 오탐 막기: 맞닿아 이어진 겹 GRAD_MIN개 이상, 모양은 모두 첫 겹과 같은 종류(베지어 4개 = 원·타원, 직선 4개 =
+# 사각형), 중심이 같고 외접 사각형이 앞 겹 안에 들어가며, 잘라내기도 첫 잘라내기 안, 이웃 겹 색 차 ≤ GRAD_STEP,
+# 처음과 끝 색이 다를 것. 사각형 그러데이션도 같은 꼴이면 같이 바뀐다(실제 문서로는 아직 못 봄).
+_RING_HEAD = re.compile(rb": (-?\d+) (-?\d+) (\d+) (\d+) rc ")
+_RING_FILL = re.compile(rb"N (-?\d+) (-?\d+) M ((?:(?:-?\d+ ){6}-c |(?:-?\d+ ){2}I )+)C[ \t]*\r?\n"
+                        rb"(?:(/Device(?:Gray|RGB|CMYK)) dup setcolorspace /colspABC exch def[ \t]*\r?\n)?"
+                        rb"((?:[\d.]+ )+)scol[ \t]+O[ \t]*")
+_RING_END = re.compile(rb";[ \t]*")
+RING_CENTER = 2                 # 장치 단위 — 겹의 중심(외접 사각형 가운데)이 이만큼 안에서 같아야 함
+RING_PIXELS = 8 << 20           # 원형 그러데이션 그림 화소 상한(1바이트/화소) — 넘으면 화소를 넓힌다
+
+
+def _ring_fill(m) -> dict:
+    sx, sy = int(m.group(1)), int(m.group(2))
+    ops = m.group(3)
+    nums = [int(v) for v in re.findall(rb"-?\d+", ops)]
+    curves = ops.count(b"-c")
+    lines = ops.count(b" I ")
+    xs, ys = [sx] + nums[0::2], [sy] + nums[1::2]
+    return dict(start=m.start(), end=m.end(), start_pt=(sx, sy), ops=ops, kind=(curves, lines),
+                bbox=(min(xs), min(ys), max(xs), max(ys)), cs=m.group(4),
+                color=tuple(float(v) for v in m.group(5).split()[:-1]))
+
+
+def _ring_group(page: bytes, k: int):
+    """`: x y w h rc` + 칠한 모양 1개 이상 + `;` 하나 → dict(start, end, clip, fills) — 아니면 None."""
+    m = _RING_HEAD.match(page, k)
+    if not m:
+        return None
+    x, y, w, h = map(int, m.groups())
+    pos, fills = m.end(), []
+    while True:
+        f = _RING_FILL.match(page, pos)
+        if not f:
+            break
+        d = _ring_fill(f)
+        if len(d["color"]) not in (1, 3, 4) or not all(0 <= v <= 1 for v in d["color"]):
+            return None
+        d["clip"] = (x, y, x + w, y + h)
+        fills.append(d)
+        pos = f.end()
+    e = _RING_END.match(page, pos)
+    if not fills or not e:
+        return None
+    return dict(start=k, end=e.end(), clip=(x, y, x + w, y + h), fills=fills)
+
+
+def _ring_groups(page: bytes):
+    j = page.find(_BAND_KEY)
+    while j >= 0:
+        k = page.rfind(b": ", max(0, j - 40), j)
+        g = _ring_group(page, k) if k >= 0 else None
+        if g:
+            yield g
+            j = page.find(_BAND_KEY, g["end"])
+        else:
+            j = page.find(_BAND_KEY, j + 1)
+
+
+def _center(b) -> tuple:
+    return ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+
+
+def _ring_follows(first, prev, f) -> bool:
+    """f가 first에서 시작한 동심 그러데이션의 다음 겹인가(prev = 바로 앞 겹)."""
+    if f["kind"] != first["kind"] or f["kind"] not in ((4, 0), (0, 4)):
+        return False
+    (ax, ay), (bx, by) = _center(first["bbox"]), _center(f["bbox"])
+    if abs(ax - bx) > RING_CENTER or abs(ay - by) > RING_CENTER:
+        return False
+    p, q = prev["bbox"], f["bbox"]
+    if not (q[0] >= p[0] and q[1] >= p[1] and q[2] <= p[2] and q[3] <= p[3]):
+        return False                                        # 앞 겹 안에 들어가야(안쪽으로 줄어듦)
+    c0, c1 = first["clip"], f["clip"]
+    if not (c1[0] >= c0[0] and c1[1] >= c0[1] and c1[2] <= c0[2] and c1[3] <= c0[3]):
+        return False
+    a, b = prev["color"], f["color"]
+    if (len(a) == 4) != (len(b) == 4):
+        return False
+    if len(a) != 4:
+        a, b = _rgb(a), _rgb(b)
+    return max(abs(u - v) for u, v in zip(a, b)) <= GRAD_STEP
+
+
+def _rings(page: bytes) -> list:
+    """동심 그러데이션 묶음들: [dict(start, end, keep, groups, fills, rect, step, size)] — keep = 남겨 둘 마지막
+    겹 묶음(`: … ;`)의 시작, rect = 그림을 놓을 장치 사각형(첫 잘라내기 ∩ 첫 모양), step = 화소 하나의 장치
+    단위, size = (폭, 높이) 화소."""
+    out, cur = [], []
+
+    def close():
+        fills = [f for g in cur for f in g["fills"]]
+        if len(fills) < GRAD_MIN or fills[0]["color"] == fills[-1]["color"] or fills[0]["bbox"] == fills[-1]["bbox"]:
+            return
+        c, b = cur[0]["clip"], fills[0]["bbox"]
+        x0, y0, x1, y1 = max(c[0], b[0]), max(c[1], b[1]), min(c[2], b[2]), min(c[3], b[3])
+        if x1 <= x0 or y1 <= y0:
+            return
+        s = 1
+        while math.ceil((x1 - x0) / s) * math.ceil((y1 - y0) / s) > RING_PIXELS:
+            s += 1
+        W, H = math.ceil((x1 - x0) / s), math.ceil((y1 - y0) / s)
+        out.append(dict(start=cur[0]["start"], end=cur[-1]["end"], keep=cur[-1]["start"], groups=list(cur),
+                        fills=fills, step=s, size=(W, H), rect=(x0, y0, x0 + W * s, y0 + H * s)))
+
+    for g in _ring_groups(page):
+        fl = g["fills"]
+        own = all(_ring_follows(fl[0], p, f) for p, f in zip(fl, fl[1:]))
+        if cur and own and not page[cur[-1]["end"]:g["start"]].strip():
+            first, prev = cur[0]["fills"][0], cur[-1]["fills"][-1]
+            if _ring_follows(first, prev, fl[0]) and all(_ring_follows(first, p, f) for p, f in zip(fl, fl[1:])):
+                cur.append(g)
+                continue
+        close()
+        cur = [g] if own else []
+    close()
+    return out
+
+
+def _flatten(f, x0: float, y0: float, s: int) -> list:
+    """모양 경로 → 그림 화소 좌표의 다각형(화소 가운데가 정수). 베지어는 잘게 꺾은선으로."""
+    def px(x, y):
+        return ((x - x0) / s - 0.5, (y - y0) / s - 0.5)
+
+    nums = [int(v) for v in re.findall(rb"-?\d+", f["ops"])]
+    pts, cur, k = [px(*f["start_pt"])], f["start_pt"], 0
+    for op in re.findall(rb"-c|I", f["ops"]):
+        if op == b"I":
+            cur = (nums[k], nums[k + 1])
+            pts.append(px(*cur))
+            k += 2
+            continue
+        p0, p1, p2, p3 = cur, (nums[k], nums[k + 1]), (nums[k + 2], nums[k + 3]), (nums[k + 4], nums[k + 5])
+        k += 6
+        n = max(8, min(512, int(math.dist(p0, p3) / s / 2)))
+        for i in range(1, n + 1):
+            t = i / n
+            a, b, c, d = (1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t * t, t ** 3
+            pts.append(px(a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0], a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1]))
+        cur = p3
+    return pts
+
+
+def _ring_unit(g) -> list:
+    """동심 그러데이션 묶음을 바꿀 PS 조각들: 첫 잘라내기 ∩ 첫 모양으로 자른 색 번호 그림 + 남겨 둔 마지막 겹
+    앞의 색 공간 줄."""
+    from PIL import Image, ImageDraw
+    fills, s = g["fills"], g["step"]
+    W, H = g["size"]
+    x0, y0 = g["rect"][:2]
+    cmyk = len(fills[0]["color"]) == 4
+    gray = all(len(f["color"]) == 1 for f in fills)
+    palette, index = [], {}
+    for f in fills:
+        c = f["color"] if (cmyk or gray) else _rgb(f["color"])
+        px = bytes(max(0, min(255, round(v * 255))) for v in c)
+        if px not in index:
+            index[px] = len(palette)
+            palette.append(px)
+        f["_ix"] = index[px]
+    if len(palette) > 256:
+        raise StitchError("색이 256개 넘음")
+    img = Image.new("L", (W, H), fills[0]["_ix"])          # 첫 겹 = 그림 전체(밖은 아래 잘라내기가 자름)
+    for f in fills[1:]:                                     # 칠한 차례대로 — 잘라내기 안 · 모양 안의 화소
+        c = f["clip"]
+        i0 = max(0, math.ceil((c[0] - x0) / s - 0.5))
+        j0 = max(0, math.ceil((c[1] - y0) / s - 0.5))
+        i1 = min(W, math.ceil((c[2] - x0) / s - 0.5))
+        j1 = min(H, math.ceil((c[3] - y0) / s - 0.5))
+        if i1 <= i0 or j1 <= j0:
+            continue
+        mask = Image.new("L", (i1 - i0, j1 - j0), 0)
+        ImageDraw.Draw(mask).polygon([(x - i0, y - j0) for x, y in _flatten(f, x0, y0, s)], fill=255)
+        img.paste(f["_ix"], (i0, j0, i1, j1), mask)
+    cs = (b"/DeviceCMYK", b"/DeviceGray", b"/DeviceRGB")[0 if cmyk else 1 if gray else 2]
+    f0, c0 = fills[0], g["groups"][0]["clip"]
+    data = _a85_parts(zlib.compress(img.tobytes(), 6))
+    del img
+    lut = b"".join(palette).hex().upper().encode("ascii")
+    lut = b"\r\n".join(lut[i:i + 78] for i in range(0, len(lut), 78))
+    head = (b": %d %d %d %d rc N %d %d M %sC eoclip N\r\n%d %d translate %d %d scale\r\n"
+            b"[/Indexed %s %d <%s>] setcolorspace\r\n"
+            b"<</ImageType 1/Width %d/Height %d/BitsPerComponent 8/Decode[0 255]/ImageMatrix[%d 0 0 %d 0 0]"
+            b"/Interpolate false/DataSource currentfile/ASCII85Decode filter/FlateDecode filter>>image\r\n"
+            % (c0[0], c0[1], c0[2] - c0[0], c0[3] - c0[1], f0["start_pt"][0], f0["start_pt"][1], f0["ops"],
+               x0, y0, W * s, H * s, cs, len(palette) - 1, lut, W, H, W, H))
+    blob = [head, *data, b"\r\n;\r\n"]
+    last = g["groups"][-1]
+    if last["fills"][0]["cs"] is None:                      # 마지막 겹이 앞 겹의 색 공간을 이어 씀 — 그 줄을 다시 둔다
+        before = next((f["cs"] for f in reversed(fills[:-len(last["fills"])]) if f["cs"]), None)
+        if before:
+            blob.append(b": %s dup setcolorspace /colspABC exch def ;\r\n" % before)
+    return blob
+
+
+# ─────────────────────────────────────────
+# 줄로 그린 글자 — 한글 2022의 HFT 글꼴 (2026-12-16)
+# ─────────────────────────────────────────
+# 한글 2022는 HFT 글꼴(한양신명조·한양중고딕·휴먼명조(HFT) …)을 PostScript 프린터로 보낼 때 글꼴로 내보내지
+# 않고 글자를 1200 dpi로 래스터화해 **장치 한 줄의 가로 구간마다 선 하나**를 긋는다: `1 Lw solid N x1 y M x2 y I K`
+# (moveto lineto stroke) — 425체계 보고서 3쪽 하나에 85,723개. 2010은 같은 글꼴을 Type 3 글꼴로 보낸다(정상).
+# PDF에서도 선 경로 수만 개라 Acrobat 개체 선택에서 글자가 가로줄로 찢겨 보이고(사용자 신고), '가는 선 향상'이
+# 선마다 1화소 굵기로 그려 글자가 굵고 번져 보이며, 화면 그리기가 느리다. 이어진 선 묶음(STROKE_MIN개 이상,
+# 모두 가로, 사이에 아무것도 없음)을 한 경로로 모아 `strokepath fill` — 선 굵기·끝 모양·점선은 그때의 그래픽
+# 상태 그대로 PS가 외곽선으로 바꾸므로 칠해지는 곳은 원래와 정확히 같고, PDF에는 채운 경로 하나만 남는다.
+# 그리는 시간 자체(이 문서 4쪽 2022 100 s · 2010 6 s)는 여기서 줄일 수 없어, hwp_topdf는 2022로 인쇄하는 동안
+# 'HFT를 다른 방법으로 인쇄'를 켜 이 줄 대신 투명 비트맵으로 받는다(_xors). 이것은 그 설정을 켜지 못했을 때의 대비.
+_STROKE_KEY = b" I K"
+_STROKE = re.compile(rb"N (-?\d+) (-?\d+) M (-?\d+) (-?\d+) I K[ \t]*\r?\n")
+STROKE_MIN = 64                 # 이만큼 이어진 가로선부터 줄로 그린 글자로 본다
+STROKE_LINE = 8                 # 바꾼 PS 한 줄에 넣는 선 수
+
+
+def _strokes(page: bytes) -> list:
+    """줄로 그린 글자 묶음들: [dict(start, end, lines=[(x1, y, x2)], rect=(x0, y0, x1, y1) 장치 좌표)]."""
+    out = []
+    j = page.find(_STROKE_KEY)
+    while j >= 0:
+        k = page.rfind(b"N ", max(0, j - 40), j)
+        m = _STROKE.match(page, k) if k >= 0 else None
+        if not m or m.end() < j:
+            j = page.find(_STROKE_KEY, j + 1)
+            continue
+        run, pos = [m], m.end()
+        while True:
+            n = _STROKE.match(page, pos)
+            if not n:
+                break
+            run.append(n)
+            pos = n.end()
+        lines = [tuple(map(int, r.groups())) for r in run]
+        if len(run) >= STROKE_MIN and all(b == d for _, b, _, d in lines):
+            xs = [v for a, _, c, _ in lines for v in (a, c)]
+            ys = [b for _, b, _, _ in lines]
+            out.append(dict(start=run[0].start(), end=pos, lines=[(a, b, c) for a, b, c, _ in lines],
+                            rect=(min(xs), min(ys), max(xs), max(ys) + 1)))
+        j = page.find(_STROKE_KEY, pos)
+    return out
+
+
+def _stroke_unit(g) -> list:
+    """선 묶음 → 한 경로의 외곽선 채우기."""
+    parts = [b"%d %d M %d %d I" % (a, b, c, b) for a, b, c in g["lines"]]
+    body = b"\r\n".join(b" ".join(parts[i:i + STROKE_LINE]) for i in range(0, len(parts), STROKE_LINE))
+    return [b"N ", body, b"\r\nstrokepath fill\r\n"]
+
+
+def _hair_paths(paths) -> bool:
+    """1차 PDF 쪽에 아주 얇은(장치 1~2줄) 가로 경로가 STROKE_MIN개 넘게 있나 — 줄로 그린 글자의 필요조건."""
+    n = 0
+    for L, B, R, T in paths:
+        if T - B <= 0.15 and R > L:
+            n += 1
+            if n >= STROKE_MIN:
+                return True
+    return False
+
+
+def _ring_paths(paths) -> bool:
+    """1차 PDF 쪽에 중심이 같고 크기가 다른 경로가 GRAD_MIN개 넘게 있나 — 동심 그러데이션이 있을 수 있는 쪽의
+    필요조건(경로 상자는 잘라내기 전 모양 그대로라 겹의 원 크기가 다 다르다)."""
+    by = {}
+    for L, B, R, T in paths:
+        by.setdefault((round(L + R), round(B + T)), set()).add((round(R - L, 1), round(T - B, 1)))
+    for (x, y) in by:
+        n = sum(len(by.get((x + dx, y + dy), ())) for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+        if n >= GRAD_MIN:
+            return True
+    return False
+
+
+# ─────────────────────────────────────────
+# 투명 비트맵으로 그린 글자 — 한글 2022 'HFT를 다른 방법으로 인쇄' (2026-12-16)
+# ─────────────────────────────────────────
+# 2022의 프린터별 고급 선택 사항 'HFT를 다른 방법으로 인쇄'(레지스트리 Print Setting\Flags\<프린터> 비트 8 —
+# hwp_topdf.HftMode)를 켜면 HFT 글자를 줄(_strokes) 대신 글자 덩어리마다 1200 dpi 비트맵 세 장으로 보낸다:
+#   `: … 24비트 그림 A doNimage ; : … 1비트 마스크 M  0 0 0 1 Y ; : … 같은 그림 A doNimage ;`
+# 같은 자리·같은 크기. GDI의 투명 비트맵 그리기(XOR A → AND M → XOR A: M이 0인 곳은 A 색, 1인 곳은 바탕
+# 그대로)를 ROP 없는 PostScript로 그대로 옮긴 것이라 A가 불투명하게 덮여, 색 바탕 위 흰 글자(장 번호 'I')가
+# 흰 네모가 된다(흰 바탕 위 글자는 A의 바탕도 흰색이라 멀쩡해 보임). 인쇄는 4쪽 1.6 s(줄로는 80 s).
+# 세 장을 원래 뜻대로 바꾼다: M이 0인 곳에 A의 색을 칠하는 imagemask 하나(색마다 하나) — 색 1개면 원래 M 데이터
+# 그대로 색만 바꾸고, 칠할 곳이 없는 덩어리(띄어쓰기)는 지운다. 2026-12-16 425체계 보고서: 4쪽 173덩어리 모두
+# 앞뒤 A가 바이트까지 같고 글자 색 1개(없음 18), A 바탕은 흰색. 결과 굵기·모양은 2010(Type 1 글꼴)과 같다.
+_XOR_COLORS = 16                # 한 덩어리 글자 색 상한 — 넘으면(안티에일리어싱 등) 바꾸지 않는다
+
+
+def _image_parts(page: bytes):
+    """쪽의 그림 머리마다 dict(kind 'rgb'·'mask'·None, start(': ' 앞), data=(시작, 끝), end(';' 뒤), geo, op)."""
+    for m in _headers(page):
+        if page[m.start() - 2:m.start()] != b": ":
+            continue
+        z = page.find(b"~> Z", m.end())
+        e = _END.match(page, z) if z >= 0 else None
+        if not e:
+            continue
+        iw, ih, bpc, dw, dh, x, y = map(int, m.groups()[:7])
+        u = dict(kind=None, start=m.start() - 2, end=e.end(), geo=(iw, ih, dw, dh, x, y), bpc=bpc, head=m.end())
+        rm, ym = _RGB.match(page, m.end()), _MASK_OP.match(page, m.end())
+        if rm and bpc == 24 and m.group(8).split() == [b"0", b"0", b"0"]:
+            u.update(kind="rgb", data=(rm.end(), z))
+        elif ym and bpc == 1:
+            u.update(kind="mask", data=(ym.end(), z), op=(ym.start(), ym.end()))
+        yield u
+
+
+def _xors(page: bytes) -> list:
+    """투명 비트맵 세 장(A · M · A): [dict(start, end, rgb, mask, rect=(x0, y0, x1, y1) 장치 좌표)]."""
+    if b" 1 Y" not in page:
+        return []
+    out, run = [], []
+    for u in _image_parts(page):
+        run = (run + [u])[-3:]
+        if len(run) < 3:
+            continue
+        a, m, b = run
+        if (a["kind"], m["kind"], b["kind"]) != ("rgb", "mask", "rgb") or not a["geo"] == m["geo"] == b["geo"]:
+            continue
+        if page[a["end"]:m["start"]].strip() or page[m["end"]:b["start"]].strip():
+            continue
+        if page[a["data"][0]:a["data"][1]] != page[b["data"][0]:b["data"][1]]:
+            continue
+        iw, ih, dw, dh, x, y = a["geo"]
+        out.append(dict(start=a["start"], end=b["end"], rgb=a, mask=m, rect=(x, y, x + dw, y + dh)))
+        run = []
+    return out
+
+
+def _c1(v: int) -> bytes:
+    return (b"%.4f" % (v / 255)).rstrip(b"0").rstrip(b".") or b"0"
+
+
+def _xor_unit(page: bytes, g) -> list:
+    """세 장 → 글자 색마다 imagemask 하나(칠할 곳이 없으면 아무것도)."""
+    if _np is None:
+        raise StitchError("numpy 없음")
+    iw, ih = g["rgb"]["geo"][:2]
+    row = (iw + 7) // 8
+    bits = _np.frombuffer(_rl_decode(_a85_decode(page[slice(*g["mask"]["data"])]), row * ih), _np.uint8)
+    paint = _np.unpackbits(bits.reshape(ih, row), axis=1)[:, :iw] == 0          # imagemask: 0 = 칠함
+    if not paint.any():
+        return []                                                               # 띄어쓰기 — 칠할 것 없음
+    a = _np.frombuffer(_rl_decode(_a85_decode(page[slice(*g["rgb"]["data"])]), iw * 3 * ih), _np.uint8)
+    px = a.reshape(-1, 3)[paint.ravel()]                                       # 칠할 화소의 색만
+    if (px == px[0]).all():                                                     # 거의 늘 한 색
+        colors = [int(px[0, 0]) << 16 | int(px[0, 1]) << 8 | int(px[0, 2])]
+    else:
+        rgb = a.reshape(ih, iw, 3).astype(_np.uint32)
+        key = (rgb[:, :, 0] << 16) | (rgb[:, :, 1] << 8) | rgb[:, :, 2]
+        colors = _np.unique(key[paint])
+    if len(colors) > _XOR_COLORS:
+        raise StitchError(f"글자 색이 너무 많음 ({len(colors)})")
+    m = g["mask"]
+    rgb3 = lambda c: b"%s %s %s" % (_c1(int(c) >> 16), _c1(int(c) >> 8 & 255), _c1(int(c) & 255))
+    if len(colors) == 1:                                                        # 원래 마스크 그대로, 색만
+        return [page[m["start"]:m["op"][0]], rgb3(colors[0]), b" 1 Y\r\n", page[m["op"][1]:m["end"]]]
+    blob = []
+    for c in colors:
+        own = _np.where(paint & (key == c), 0, 1).astype(_np.uint8)
+        data = zlib.compress(_np.packbits(own, axis=1).tobytes(), 6)
+        blob += [page[m["start"]:m["head"]], _FLATE_SOURCE, rgb3(c), b" 1 Y\r\n", *_a85_parts(data), b" Z\r\n;\r\n"]
+    return blob
+
+
+def unxor(ps_path: str, out_ps: str, heartbeat=None) -> tuple:
+    """1차 변환 **전에** PS의 투명 비트맵 글자를 모두 색 마스크로 바꿔 out_ps에 쓴다 → (바꾼 수, 못 바꾼 수).
+    바꾼 것이 없으면 out_ps는 쓸모없다. 못 바꾼 덩어리는 그대로 두며 stitch(_xors)가 다시 시도해 알린다.
+    왜 앞에서(2026-12-16, 국방기술품질원 보고서 4종 · 2022): 세 장 그대로의 PS는 24비트 1200 dpi 그림이
+    덩어리마다 두 장이라 거대하다(원본 5 MB 문서 145쪽 → PS 900 MB, 1.2~1.9 GB) — Distiller 1차 변환만
+    문서당 9분 넘게 걸렸다. 바꾼 PS는 174 MB, 바꾸는 데 42 s(22,898덩어리). 바꾸는 것은 원래 뜻 그대로의
+    번역(PS 안에서 닫힌 : … ; 단위를 바꿈)이라 1차 PDF와 대조하지 않는다 — Distiller가 이 PS를 거부하면
+    hwp_topdf가 원래 PS로 변환한다."""
+    beat = heartbeat or (lambda: None)
+    done = left = 0
+    with open(out_ps, "wb") as out:
+        for k, seg in enumerate(_segments(ps_path)):
+            beat()
+            units = _xors(seg) if k else []
+            if not units:
+                out.write(seg)
+                continue
+            pos, view = 0, memoryview(seg)
+            for n, g in enumerate(units):
+                if n % 200 == 199:
+                    beat()
+                try:
+                    blob = _xor_unit(seg, g)
+                except Exception:
+                    left += 1
+                    continue
+                out.write(view[pos:g["start"]])
+                for b in blob:
+                    out.write(b)
+                pos = g["end"]
+                done += 1
+            out.write(view[pos:])
+            view.release()
+    return done, left
+
+
+# ─────────────────────────────────────────
 # 투명도 — GDI+의 바둑판 무늬 · 흰 바탕에 섞인 그러데이션
 # ─────────────────────────────────────────
 
@@ -1137,7 +1547,7 @@ class _Pdf:
             imgs = self.cache[i] = sorted(items)
         finally:
             page.close()
-        return _touching(imgs) or any(t[6] for t in imgs) or _band_paths(paths)
+        return _touching(imgs) or any(t[6] for t in imgs) or _band_paths(paths) or _ring_paths(paths) or _hair_paths(paths)
 
     def see_through(self, i: int) -> list:
         """i쪽 투명하게 그린 그림들의 테두리 상자 (왼, 아래, 오른, 위) — 투명 그러데이션 확인용."""
@@ -1145,6 +1555,14 @@ class _Pdf:
         try:
             return [o.get_bounds() for o in page.get_objects(filter=[self._c.FPDF_PAGEOBJ_IMAGE], max_depth=15)
                     if self._c.FPDFPageObj_HasTransparency(o.raw)]
+        finally:
+            page.close()
+
+    def paths(self, i: int) -> list:
+        """i쪽 경로들의 상자 (왼, 아래, 오른, 위) — 줄로 그린 글자 확인용(캐시하지 않음)."""
+        page = self.doc[i]
+        try:
+            return [o.get_bounds() for o in page.get_objects(filter=[self._c.FPDF_PAGEOBJ_PATH], max_depth=15)]
         finally:
             page.close()
 
@@ -1183,7 +1601,7 @@ def stitch(ps_path: str, pdf_path: str, out_ps: str, heartbeat=None, progress=No
     (화면은 '합친 그림 / 찢어진 그림'을 보여 준다 — 그러데이션까지 '그림'으로 세면 로그의 '찢어진 그림 5개'와
     어긋났다, 사용자 의견 2026-12-16).
     skip: 합치지 않을 묶음의 key((쪽, PS 위치) — 앞선 시도에서 확인에 실패한 것).
-    failed: 주면 합치다 오류가 난 묶음을 {key, page, reason, alpha?}으로 담고 그 묶음만 건너뛴다(없으면 오류를 올림).
+    failed: 주면 합치다 오류가 난 묶음을 {key, page, reason, alpha?, glyph?}으로 담고 그 묶음만 건너뛴다(없으면 오류를 올림).
     alpha: 비어 있지 않으면 투명(_dithers, _rows)을 바꾸지 않는다 — 찾은 것은 이 이유로 failed에 담는다
     (PDF 설정이 투명을 받지 않을 때).
     veils: 문서의 투명 그러데이션 [(A, 색들)](doc_gradients) — 없으면 1행 그림 묶음(_rows)은 보지 않는다.
@@ -1191,6 +1609,8 @@ def stitch(ps_path: str, pdf_path: str, out_ps: str, heartbeat=None, progress=No
     — grad=True는 그림이 아니라 그러데이션 띠 묶음(_grads)을 그림 한 장으로 바꾼 것(parts 없음)
     — alpha=True는 투명 채우기의 바둑판 무늬를 진짜 투명으로 바꾼 것(cover = 불투명도, parts 없음)
     — veil=True(alpha도 True)는 흰 바탕에 섞인 투명 그러데이션 줄 묶음을 투명한 그림 한 장으로 바꾼 것
+    — stroke=True는 2022가 줄로 그린 글자 묶음(_strokes)을 채운 경로 하나로, xor=True는 2022가 투명 비트맵 세 장으로
+      그린 글자 덩어리(_xors)를 색 마스크로 바꾼 것(parts 없음)
     — shape=True는 그림자·옅은 테두리처럼 줄마다 폭이 다른 1행 그림 묶음(_shapes)을 잘라내기 + 그림 한 장으로
       바꾼 것(parts = 폭이 다른 조각들, sub = 조각마다 (PS 폭, 줄 수))
     — 비었으면 out_ps는 쓰였더라도 쓸모없다."""
@@ -1229,6 +1649,22 @@ def stitch(ps_path: str, pdf_path: str, out_ps: str, heartbeat=None, progress=No
                     torn.setdefault(i, []).append(dict(key=(i, g["start"]), page=i, start=g["start"], grad=True,
                                                        rect=g["rect"], strips=len(g["bands"]), pieces=0, parts=[],
                                                        box=_grad_box(g, M), width=0, height=0))
+            for g in _rings(seg):
+                if (i, g["start"]) not in skip:
+                    torn.setdefault(i, []).append(dict(key=(i, g["start"]), page=i, start=g["start"], grad=True,
+                                                       ring=True, rect=g["rect"], strips=len(g["fills"]), pieces=0,
+                                                       parts=[], box=_dev_box(g["rect"], M), width=g["size"][0],
+                                                       height=g["size"][1]))
+            for g in _strokes(seg):
+                if (i, g["start"]) not in skip:
+                    torn.setdefault(i, []).append(dict(key=(i, g["start"]), page=i, start=g["start"], stroke=True,
+                                                       rect=g["rect"], strips=len(g["lines"]), pieces=0, parts=[],
+                                                       box=_dev_box(g["rect"], M), width=0, height=0))
+            for g in _xors(seg):
+                if (i, g["start"]) not in skip:
+                    torn.setdefault(i, []).append(dict(key=(i, g["start"]), page=i, start=g["start"], xor=True,
+                                                       rect=g["rect"], strips=3, pieces=0, parts=[],
+                                                       box=_dev_box(g["rect"], M), width=0, height=0))
             for g in _groups(seg):
                 rect = _rect(g, M)
                 parts = _pieces(pdf.images(i), rect, M)
@@ -1276,8 +1712,9 @@ def stitch(ps_path: str, pdf_path: str, out_ps: str, heartbeat=None, progress=No
             return []
         merged, done, pics = [], 0, 0
         total = sum(len(v) for v in torn.values())
-        # 찢어진 그림 = 그러데이션·투명이 아닌 것(_groups · _shapes)
-        pics_total = sum(1 for v in torn.values() for t in v if not t.get("grad") and not t.get("alpha"))
+        # 찢어진 그림 = 그러데이션·투명·줄 글자가 아닌 것(_groups · _shapes)
+        pics_total = sum(1 for v in torn.values() for t in v
+                         if not t.get("grad") and not t.get("alpha") and not t.get("stroke") and not t.get("xor"))
         step("merge", 0, total, 0, pics_total)
         with open(out_ps, "wb") as out:
             for k, seg in enumerate(_segments(ps_path)):
@@ -1288,9 +1725,49 @@ def stitch(ps_path: str, pdf_path: str, out_ps: str, heartbeat=None, progress=No
                     continue
                 want = {t["start"]: t for t in torn[i]}
                 edits = []
+                for g in _rings(seg):
+                    t = want.get(g["start"])
+                    if t is not None and t.get("ring"):
+                        try:
+                            edits.append([g["start"], g["keep"], _ring_unit(g)])   # 마지막 겹은 그대로 둔다
+                        except Exception as e:
+                            if failed is None:
+                                raise
+                            failed.append(dict(key=t["key"], page=i, reason=f"{type(e).__name__}: {e}"))
+                            done += 1
+                            continue
+                        t["jpeg"] = False
+                        merged.append(t)
+                        done += 1
+                        beat()
+                        step("merge", done, total, pics, pics_total)
+                for g in _strokes(seg):
+                    t = want.get(g["start"])
+                    if t is not None and t.get("stroke"):
+                        edits.append([g["start"], g["end"], _stroke_unit(g)])
+                        t["jpeg"] = False
+                        merged.append(t)
+                        done += 1
+                        step("merge", done, total, pics, pics_total)
+                for g in _xors(seg):
+                    t = want.get(g["start"])
+                    if t is not None and t.get("xor"):
+                        try:
+                            blob = _xor_unit(seg, g)
+                        except Exception as e:              # 이것만 건너뛴다 — 흰 네모인 채로(1차 그대로)
+                            if failed is None:
+                                raise
+                            failed.append(dict(key=t["key"], page=i, reason=f"{type(e).__name__}: {e}", glyph=True))
+                            done += 1
+                            continue
+                        edits.append([g["start"], g["end"], blob])
+                        t["jpeg"] = False
+                        merged.append(t)
+                        done += 1
+                        step("merge", done, total, pics, pics_total)
                 for g in _grads(seg):
                     t = want.get(g["start"])
-                    if t is not None and t.get("grad"):
+                    if t is not None and t.get("grad") and not t.get("ring"):
                         try:
                             edits.append([g["start"], g["keep"], _grad_unit(g)])   # 마지막 띠는 그대로 둔다
                         except Exception as e:
@@ -1399,7 +1876,7 @@ def check(first_pdf: str, second_pdf: str, merged: list):
             rest_a, rest_b = list(a.images(i)), list(b.images(i))
             here = by_page.get(i, [])
             for t in here:
-                if t.get("alpha") or t.get("shape"):
+                if t.get("alpha") or t.get("shape") or t.get("stroke") or t.get("xor"):
                     continue                                # 아래에서 — 합친 그림을 다 가른 뒤
                 # 1차에 있던 그림은 빼고 센다 — 작은 그림자(_shapes, 이제 한 장)가 그림 상자 3 pt 안이면 둘로 셀 수 있다
                 hits = [img for img in rest_b if _near(img, t["box"]) and img not in rest_a]
@@ -1457,6 +1934,22 @@ def check(first_pdf: str, second_pdf: str, merged: list):
                         bad[t["key"]] = "투명도가 적용되지 않음"
                 rest_a = [img for img in rest_a
                           if not (img[6] and img not in rest_b and any(_inside(img, t["box"]) for t in clear))]
+            # 줄로 그린 글자: 그 자리를 다 덮는 경로가 있어야(선 수만 개 → 채운 경로 하나). 그림은 바뀌지 않는다.
+            strokes = [t for t in here if t.get("stroke")]
+            if strokes:
+                drawn = b.paths(i)
+                for t in strokes:
+                    if not any(_near(p, t["box"]) for p in drawn):
+                        bad[t["key"]] = "글자 선이 한 경로가 되지 않음"
+            # 투명 비트맵 글자: 그 자리에 1비트 마스크 아닌 그림(A — 흰 네모)이 남으면 안 된다. 그 자리의 그림
+            # (1차: A 두 장 + M, 다시: 색마다 마스크 — 없을 수도)은 양쪽에서 빼고 나머지를 비교한다
+            xors = [t for t in here if t.get("xor")]
+            for t in xors:
+                if any(_near(img, t["box"]) and not img[6] for img in rest_b):
+                    bad[t["key"]] = "글자 바탕 그림이 남음"
+            if xors:
+                rest_a = [img for img in rest_a if not any(_near(img, t["box"]) for t in xors)]
+                rest_b = [img for img in rest_b if not any(_near(img, t["box"]) for t in xors)]
             if any(t["key"] in bad for t in here):
                 continue                                    # 그 그림을 빼고 다시 — 이 쪽은 그때 다시 본다
             if rest_a != rest_b:
