@@ -1,6 +1,6 @@
 import type { Express } from "express";
 import type { ApiModule } from "./types";
-import { getHwpWorkerCommand } from "./shared";
+import { getHwpWorkerCommand, runHwpWorkerJob } from "./shared";
 import { spawn, execFile } from "child_process";
 import path from "path";
 import fs from "fs";
@@ -12,6 +12,7 @@ const execFileAsync = util.promisify(execFile);
  * HWP/HWPX 문서 내 이미지 변환 유틸리티의 백엔드 API 모듈.
  *
  * 엔드포인트:
+ *   POST /api/hwp-image/list    — 드롭된 파일·폴더를 문서 목록으로 펼치고 미리 검사(합본기·PDF 변환과 같은 검사)
  *   POST /api/hwp-image/scan    — 문서 내 이미지 목록 스캔
  *   POST /api/hwp-image/convert — 이미지 JPG 변환 (NDJSON 스트리밍)
  */
@@ -20,6 +21,50 @@ export const hwpImageModule: ApiModule = {
   id: "hwp-image-converter",
 
   register(app: Express) {
+    /**
+     * POST /api/hwp-image/list
+     * Body: { paths: string[] }
+     * 응답: { success, files: [{ path, name, folder, size, format, status, message, ... }] }
+     * 폴더를 끌어 놓으면 그 폴더에 있던 지난 결과("(변환) …", "(변환+링크) …")는 빼고 펼친다 —
+     * 다시 돌리면 "(변환) (변환) …"이 생기므로. 파일로 직접 고른 결과 문서는 그대로 둔다.
+     */
+    app.post("/api/hwp-image/list", async (req, res) => {
+      const paths: string[] = Array.isArray(req.body?.paths) ? req.body.paths.map(String) : [];
+      if (paths.length === 0) {
+        return res.status(400).json({ error: "추가할 파일이나 폴더가 없습니다." });
+      }
+      try {
+        const events = await runHwpWorkerJob("--merge-scan", { paths }, 180000);
+        const scan = events.find((e) => e.event === "mergeScan");
+        if (!scan) {
+          return res
+            .status(500)
+            .json({ error: events.find((e) => e.event === "error")?.error || "워커에서 검사 결과를 받지 못했습니다." });
+        }
+        const key = (p: string) => path.resolve(p).toLowerCase();
+        const droppedDirs = new Set(
+          paths.filter((p) => {
+            try {
+              return fs.statSync(p).isDirectory();
+            } catch {
+              return false;
+            }
+          }).map(key)
+        );
+        const direct = new Set(paths.map(key));
+        const files = (scan.files || []).filter(
+          (f: any) =>
+            direct.has(key(f.path)) ||
+            !droppedDirs.has(key(path.dirname(f.path))) ||
+            !/^\(변환(\+링크)?\) /.test(path.basename(f.path))
+        );
+        res.json({ success: true, files });
+      } catch (e: any) {
+        console.error("HWP image list error:", e);
+        res.status(500).json({ error: "문서 검사 중 오류가 발생했습니다: " + (e?.message || e) });
+      }
+    });
+
     /**
      * POST /api/hwp-image/scan
      * Body: { path: string }

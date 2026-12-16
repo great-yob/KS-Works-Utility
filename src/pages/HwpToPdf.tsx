@@ -3,8 +3,6 @@ import {
   UploadCloud,
   Sliders,
   Terminal,
-  AlertCircle,
-  CheckCircle,
   FolderOpen,
   X,
   ArrowDownAZ,
@@ -13,6 +11,7 @@ import {
   CircleStop,
 } from "lucide-react";
 import ResetButton from "../components/ResetButton";
+import { Lane, Lanes, RunRing, StepDots } from "../components/RunProgress";
 import LogView, { log, CHIP_BASE, type LogEntry } from "../components/LogView";
 import { useReportBusy } from "../widget/useWidget";
 import { openFolder, readNdjson } from "../api";
@@ -47,6 +46,8 @@ type PdfFile = ScanFile & {
   sent?: number; // 인쇄 대기열로 보낸 쪽 수
   stage?: "printing" | "pdf" | "stitch"; // 인쇄 중 / 인쇄가 끝나 Adobe가 PDF를 만드는 중(또는 차례 기다림) / 찢어진 그림 찾기·합치기
   stitch?: { step: StitchStep; done: number; total: number };
+  torn?: { done: number; total: number }; // 합치기 단계: 합친 그림 / 찢어진 그림 — 재변환·확인에서도 계속 보여 준다
+  fixed?: { merged: number; left: number }; // 끝난 뒤: 합친 그림 · 찢어진 채 남은 그림(stitch 이벤트)
 };
 
 /** 찢어진 그림 합치기 단계: 1차 PDF에서 찾기 → PS에서 합치기 → 다시 PDF → 확인 (찢어진 그림이 없으면 찾기에서 끝) */
@@ -87,64 +88,6 @@ function postFraction(f: PdfFile): number {
 
 /** 지금 인쇄 중인 문서(한 번에 하나만 인쇄한다) — 예전 한글 '인쇄 중' 창이 보여 주던 쪽 진행. */
 type Live = { index: number; name: string; page: number; pages: number; phase: "print" | "pdf" };
-
-/** 전체 진행 원형 */
-function ProgressRing({ pct, size = 68, stroke = 7 }: { pct: number; size?: number; stroke?: number }) {
-  const r = (size - stroke) / 2;
-  const c = 2 * Math.PI * r;
-  return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
-      <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} className="stroke-fill-strong" />
-      <circle
-        cx={size / 2}
-        cy={size / 2}
-        r={r}
-        fill="none"
-        strokeWidth={stroke}
-        strokeLinecap="round"
-        strokeDasharray={c}
-        strokeDashoffset={c * (1 - Math.max(0, Math.min(100, pct)) / 100)}
-        className="stroke-rose-400 transition-[stroke-dashoffset] duration-300"
-      />
-    </svg>
-  );
-}
-
-/** 진행 막대 한 줄: 위에 문서 이름, 막대 오른쪽(세로 가운데)에 숫자, 막대 아래 가운데에 단계 점.
- *  pct가 null이면 잴 수 없는 단계(흐르는 줄무늬), idle이면 흐리게. 줄 이름(인쇄/PDF)은 두지 않는다 —
- *  색과 문서 이름으로 구분(사용자 의견). */
-function Lane({
-  color,
-  pct,
-  idle,
-  name,
-  right,
-  below,
-}: {
-  color: string;
-  pct: number | null;
-  idle?: boolean;
-  name: string;
-  right: React.ReactNode;
-  below?: React.ReactNode;
-}) {
-  return (
-    <div className={`min-w-0 grid grid-cols-[minmax(0,1fr)_6.5rem] gap-x-3 items-center ${idle ? "opacity-60" : ""}`}>
-      <span className="col-start-1 truncate min-w-0 mb-1 text-[13px] text-slate-300">{name}</span>
-      <div className="col-start-1 relative h-2 rounded-full bg-fill-strong overflow-hidden">
-        {pct === null ? (
-          <div className={`progress-indeterminate rounded-full ${color}`} />
-        ) : (
-          <div className={`h-full rounded-full ${color} transition-all duration-200`} style={{ width: `${pct}%` }} />
-        )}
-      </div>
-      <span className="col-start-2 text-right text-[13px] font-semibold tabular-nums text-slate-200 whitespace-nowrap">
-        {right}
-      </span>
-      {below && <div className="col-start-1 mt-1 flex justify-center text-[13px]">{below}</div>}
-    </div>
-  );
-}
 
 type Version = { id: "2010" | "2007" | "2022"; major: number; installed: boolean; exe: string; registered: boolean };
 type Status = "idle" | "scanning" | "ready" | "converting" | "done" | "error";
@@ -200,6 +143,8 @@ const clearRun = (f: PdfFile): PdfFile => ({
   sent: undefined,
   stage: undefined,
   stitch: undefined,
+  torn: undefined,
+  fixed: undefined,
 });
 
 function formatBytes(bytes: number): string {
@@ -218,11 +163,7 @@ export default function HwpToPdf() {
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [live, setLive] = useState<Live | null>(null);
   const [runOrder, setRunOrder] = useState<string[]>([]);
-  const [summary, setSummary] = useState<{ made: number; failed: number; cancelled: number; pages: number } | null>(
-    null
-  );
   const [outputDir, setOutputDir] = useState("");
-  const [errorMessage, setErrorMessage] = useState("");
   const [cancelling, setCancelling] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -350,9 +291,7 @@ export default function HwpToPdf() {
     setFiles((prev) => prev.map(clearRun));
     setStatus("converting");
     setCancelling(false);
-    setSummary(null);
     setOutputDir("");
-    setErrorMessage("");
     setProgress({ done: 0, total: selected.length });
     setLive(null);
     setRunOrder(order);
@@ -376,6 +315,16 @@ export default function HwpToPdf() {
       let made = 0;
       let failed = 0;
       let madePages = 0;
+      // 문서 하나의 줄들은 [파일] 이름 줄 아래에 모은다 — 바로 앞 줄이 같은 문서면 이름 줄을 다시 달지 않는다
+      let lastDoc = -1;
+      const docLog = (index: number, ...entries: LogEntry[]) => {
+        addLogs(...(lastDoc === index ? [] : [log("파일", names[index] ?? "")]), ...entries);
+        lastDoc = index;
+      };
+      const runLog = (...entries: LogEntry[]) => {
+        addLogs(...entries);
+        lastDoc = -1;
+      };
 
       await readNdjson(response, (data) => {
       switch (data.event) {
@@ -393,6 +342,10 @@ export default function HwpToPdf() {
           patch(data.index, {
             stage: "stitch",
             stitch: { step: data.step as StitchStep, done: data.done || 0, total: data.total || 0 },
+            // 합치기의 done/total은 그러데이션·투명까지 센 '고칠 것' — 화면 숫자는 찢어진 그림만(picsTotal)
+            ...(data.step === "merge" && typeof data.picsTotal === "number"
+              ? { torn: { done: data.pics || 0, total: data.picsTotal } }
+              : {}),
           });
           break;
         case "printed":
@@ -411,50 +364,56 @@ export default function HwpToPdf() {
           } else {
             failed += 1;
             patch(data.index, { outcome: "fail", note: data.error, stage: undefined, stitch: undefined });
-            addLogs(log("실패", `${data.name}: ${data.error}`, "fail"));
+            docLog(data.index, log("실패", data.error, "fail"));
           }
           break;
         }
         case "stitch": {
           // 한글이 띠로 나눠 인쇄해 찢어진 그림 → PostScript에서 한 장으로 합침(ps_stitch), 그러데이션 띠 이음매,
-          // 투명도(바둑판 무늬 · 흰 바탕에 섞여 아래를 가린 그러데이션) → 진짜 투명. 성공은 한 줄로 짧게, 실패는 남은 것만.
-          const name = names[data.index] ?? "";
-          if (data.ok) {
-            const what = [
-              data.groups ? `찢어진 그림 ${data.groups}개 합침` : "",
-              data.grads ? `그러데이션 ${data.grads}개 이음매 없앰` : "",
-              data.alphas ? `투명도 ${data.alphas}개 바로잡음` : "",
-            ].filter(Boolean);
-            addLogs(log(data.groups || data.grads ? "조각" : "투명", `${name}: ${what.join(" · ")}`, "success"));
-          }
+          // 투명도(바둑판 무늬 · 흰 바탕에 섞여 아래를 가린 그러데이션) → 진짜 투명.
+          // 로그는 파일 이름 한 줄([파일]) 아래 한 일마다 한 줄 — 긴 파일 이름에 붙여 한 줄로 이으면 읽기 어려웠다
+          // (사용자 의견 2026-12-16). 성공은 짧게, 실패는 남은 것만.
+          patch(data.index, { fixed: { merged: data.groups || 0, left: data.skipped || 0 } });
+          const lines: LogEntry[] = [];
+          if (data.groups) lines.push(log("조각", `찢어진 그림 ${data.groups}개 합침`, "success"));
+          if (data.grads) lines.push(log("조각", `그러데이션 ${data.grads}개 이음매 없앰`, "success"));
+          if (data.alphas) lines.push(log("투명", `투명도 ${data.alphas}개 바로잡음`, "success"));
           if (data.skipped) {
             const where = pageList(data.skippedPages);
             const why = data.message ? ` — ${data.message}` : "";
-            addLogs(log("조각", `${name}: 찢어진 채 남음 ${data.skipped}개${where}${why}`, "warn"));
+            lines.push(log("조각", `찢어진 채 남음 ${data.skipped}개${where}${why}`, "warn"));
           }
           if (data.alphaSkipped) {
             const where = pageList(data.alphaPages);
             const why = data.alphaMessage ? ` — ${data.alphaMessage}` : "";
-            addLogs(log("투명", `${name}: 투명도 그대로 남음 ${data.alphaSkipped}개${where}${why}`, "warn"));
+            lines.push(log("투명", `투명도 그대로 남음 ${data.alphaSkipped}개${where}${why}`, "warn"));
           }
           if (!data.ok && !data.skipped && !data.alphaSkipped) {
-            addLogs(log("조각", `${name}: 찢어진 그림을 합치지 못함 — ${data.message}`, "warn"));
+            lines.push(log("조각", `찢어진 그림을 합치지 못함 — ${data.message}`, "warn"));
           }
+          if (lines.length) docLog(data.index, ...lines);
           break;
         }
         case "warn":
-          addLogs(log("주의", data.message, "warn"));
+          runLog(log("주의", data.message, "warn"));
           break;
         case "done": {
+          // 결과 요약은 로그 한 줄로 — 위 진행 표시는 끝나도 그대로 남는다(사용자 의견 2026-12-16)
           const skipped = data.cancelled ? data.total - data.made - failed : 0;
-          setSummary({ made: data.made, failed, cancelled: skipped, pages: madePages });
-          // 결과는 위 요약(PDF n개 · 쪽 · 실패 · 취소)에 나온다 — 요약이 안 뜨는 '하나도 못 만들고 취소'만 로그로
-          if (data.cancelled && !data.made) addLogs(log("취소", "변환을 취소함 — 만든 PDF 없음", "warn"));
+          const madeText = `PDF ${data.made}개${madePages > 0 ? ` · ${madePages.toLocaleString()}쪽` : ""}`;
+          const fails = failed ? ` · 실패 ${failed}` : "";
+          if (data.cancelled) {
+            runLog(
+              log("취소", data.made ? `변환을 중단함 — ${madeText}${fails} · 취소 ${skipped}` : "변환을 취소함 — 만든 PDF 없음", "warn")
+            );
+          } else if (data.made) {
+            runLog(log("완료", `${madeText}${fails}`, "success"));
+          }
           break;
         }
         case "error":
           sawError = true;
-          addLogs(log("오류", data.error, "fail"));
+          runLog(log("오류", data.error, "fail"));
           break;
         case "complete":
           dir = data.outputDir || "";
@@ -475,7 +434,6 @@ export default function HwpToPdf() {
     setCancelling(false);
     setLive(null);
     setFiles((prev) => prev.map((f) => (f.stage ? { ...f, stage: undefined, stitch: undefined } : f)));
-    if (finalStatus === "error") setErrorMessage("PDF를 만들지 못했습니다 — 로그를 확인하세요.");
     setStatus(finalStatus);
   };
 
@@ -501,9 +459,8 @@ export default function HwpToPdf() {
   const resetFiles = () => {
     setFiles([]);
     setLogs([]);
-    setSummary(null);
+    setRunOrder([]);
     setOutputDir("");
-    setErrorMessage("");
     setProgress({ done: 0, total: 0 });
     setStatus("idle");
   };
@@ -511,9 +468,8 @@ export default function HwpToPdf() {
   const resetResult = () => {
     setFiles((prev) => prev.map(clearRun));
     setLogs([]);
-    setSummary(null);
+    setRunOrder([]);
     setOutputDir("");
-    setErrorMessage("");
     setProgress({ done: 0, total: 0 });
     setStatus(files.length ? "ready" : "idle");
   };
@@ -552,6 +508,65 @@ export default function HwpToPdf() {
     post?.stage === "stitch" && post.stitch && post.stitch.total && (postStep === "scan" || postStep === "merge")
       ? post.stitch
       : null;
+  // 끝나도 진행 표시는 남는다 — 막대 오른쪽 숫자도 처음부터 끝까지(사용자 의견 2026-12-16)
+  const running = status === "converting";
+  const allFinished = runFiles.length > 0 && runFiles.every(finished);
+  const totalPages = runFiles.reduce((s, f) => s + (f.pages ?? 0), 0);
+  const printedPages = runFiles.reduce(
+    (s, f) => s + (f.outcome === "ok" || afterPrint(f) ? f.pages ?? f.sent ?? 0 : f.sent ?? 0),
+    0
+  );
+  /** 인쇄 줄 오른쪽 — 인쇄 중엔 그 문서의 쪽, 아직 안 열었거나 다 끝나면 모든 문서의 쪽 합 */
+  const printRight = (() => {
+    const of = (n: number) => (n ? n.toLocaleString() : "–");
+    if (running && printing) return `${printing.page.toLocaleString()} / ${of(printing.pages)}쪽`;
+    if (running && !allPrinted) {
+      const next = runFiles.find((f) => !finished(f) && !afterPrint(f));
+      return `${(next?.sent ?? 0).toLocaleString()} / ${of(next?.pages ?? 0)}쪽`;
+    }
+    return `${printedPages.toLocaleString()} / ${of(totalPages)}쪽`;
+  })();
+  /** PDF 줄 오른쪽 — 단계의 숫자: 찾기 = 살펴본 쪽, 합치기 = 합친 그림 / 찢어진 그림(조각·그러데이션 수가
+   *  아니라 — 사용자 의견 2026-12-16). 숫자가 없는 단계는 그 문서의 쪽(변환 0 / N쪽), 재변환·확인은 합친 그림
+   *  그대로, 기다릴 땐 다음 문서, 끝나면 합친 그림 / 찢어진 그림 합(찢어진 그림이 없었으면 만든 PDF의 쪽 합). */
+  const postRight = (() => {
+    const of = (n: number) => (n ? n.toLocaleString() : "–");
+    const pics = (d: number, n: number) => `그림 ${d.toLocaleString()} / ${n.toLocaleString()}개`;
+    if (running && post && postStep) {
+      const pages = post.pages ?? 0;
+      if (postStep === "scan" && postCount) {
+        return `${postCount.done.toLocaleString()} / ${postCount.total.toLocaleString()}쪽`;
+      }
+      if ((postStep === "merge" || postStep === "distill" || postStep === "verify") && post.torn?.total) {
+        return pics(post.torn.done, post.torn.total);
+      }
+      if (postStep === "merge" && postCount) {
+        // 찢어진 그림 없이 그러데이션·투명만 고칠 때
+        return `${postCount.done.toLocaleString()} / ${postCount.total.toLocaleString()}곳`;
+      }
+      if (postStep === "make" || postStep === "scan") return `0 / ${of(pages)}쪽`;
+      return `${of(pages)} / ${of(pages)}쪽`;
+    }
+    if (running) {
+      const next = runFiles.find((f) => !finished(f));
+      return `0 / ${of(next?.pages ?? 0)}쪽`;
+    }
+    const merged = runFiles.reduce((s, f) => s + (f.fixed?.merged ?? 0), 0);
+    const tornAll = runFiles.reduce((s, f) => s + (f.fixed ? f.fixed.merged + f.fixed.left : 0), 0);
+    if (tornAll) return pics(merged, tornAll);
+    const madePages = runFiles.reduce((s, f) => s + (f.outcome === "ok" ? f.pages ?? 0 : 0), 0);
+    return `${madePages.toLocaleString()} / ${of(totalPages)}쪽`;
+  })();
+  // 숫자 칸 폭을 미리 잡아 둘 가장 긴 글 — 숫자가 자라며 막대가 움찔거리지 않게
+  const maxPages = Math.max(totalPages, printing?.pages ?? 0, ...runFiles.map((f) => f.pages ?? 0));
+  const pageReserve = `${maxPages.toLocaleString()} / ${maxPages.toLocaleString()}쪽`;
+  const maxPics = Math.max(
+    runFiles.reduce((s, f) => s + (f.fixed ? f.fixed.merged + f.fixed.left : 0), 0),
+    ...runFiles.map((f) => Math.max(f.torn?.total ?? 0, f.stitch?.step === "merge" ? f.stitch.total : 0))
+  );
+  const postReserve = maxPics
+    ? [pageReserve, `그림 ${maxPics} / ${maxPics}개`].sort((a, b) => b.length - a.length)[0]
+    : pageReserve;
   const blocked = !printer
     ? "Adobe PDF 프린터가 없어 변환할 수 없습니다"
     : versions && !engineOk
@@ -792,110 +807,74 @@ export default function HwpToPdf() {
           </h3>
 
           <div className="shrink-0 mb-2 flex items-center justify-center min-h-[40px]">
-            {status === "converting" && (
+            {runFiles.length > 0 ? (
               <div className="w-full flex items-center gap-5 pl-1">
-                {/* 전체 — 모든 PDF가 생겨야 100%. 안쪽 위 %, 아래 만든 PDF / 문서 수 */}
-                <div className="shrink-0 relative" title="전체 진행 — 만든 PDF / 문서 수">
-                  <ProgressRing pct={pct} size={80} stroke={7} />
-                  <div className="absolute inset-0 flex flex-col items-center justify-center leading-tight tabular-nums">
-                    <span className="text-[15px] font-bold text-rose-300">{pct}%</span>
-                    <span className="text-[13px] font-medium text-slate-400">
-                      {progress.done} / {progress.total}
-                    </span>
-                  </div>
-                </div>
+                {/* 전체 — 모든 PDF가 생겨야 100%. 안쪽 위 %, 아래 끝난 문서 / 문서 수 */}
+                <RunRing
+                  pct={pct}
+                  done={progress.done}
+                  total={progress.total}
+                  ring="stroke-rose-400"
+                  text="text-rose-300"
+                  title="전체 진행 — 끝난 문서 / 문서 수"
+                />
                 <div className="shrink-0 self-stretch w-px bg-line-strong" />
-                <div className="flex-1 min-w-0 flex flex-col gap-2">
-                  {/* 인쇄 — 예전 한글 '인쇄 중' 창처럼 쪽 단위 */}
-                  {cancelling ? (
-                    <Lane color="bg-amber-400" pct={null} name="취소하는 중… (인쇄 중인 문서는 마무리)" right="" />
-                  ) : printing ? (
+                <Lanes>
+                  {/* 인쇄 — 예전 한글 '인쇄 중' 창처럼 쪽 단위. 숫자는 처음부터 끝까지 늘 보인다 */}
+                  {running && cancelling ? (
+                    <Lane color="bg-amber-400" pct={null} name="취소하는 중… (인쇄 중인 문서는 마무리)" right={printRight} reserve={pageReserve} />
+                  ) : running && printing ? (
+                    <Lane color="bg-amber-400" pct={printing.pages ? printPct : null} name={printing.name} right={printRight} reserve={pageReserve} />
+                  ) : allPrinted || !running ? (
                     <Lane
                       color="bg-amber-400"
-                      pct={printing.pages ? printPct : null}
-                      name={printing.name}
-                      right={
-                        printing.pages
-                          ? `${printing.page.toLocaleString()} / ${printing.pages.toLocaleString()}쪽`
-                          : `${printing.page.toLocaleString()}쪽 보냄`
-                      }
-                    />
-                  ) : allPrinted ? (
-                    <Lane color="bg-amber-400" pct={100} idle name="모든 문서 인쇄 끝" right="" />
-                  ) : (
-                    <Lane color="bg-amber-400" pct={null} name="문서를 여는 중…" right="" />
-                  )}
-                  {/* PDF 만들기 · 찢어진 그림 — 인쇄가 끝난 문서(인쇄와 동시에 다른 문서에서 돌아감) */}
-                  {post && postStep ? (
-                    <Lane
-                      color="bg-sky-400"
-                      pct={postCount ? Math.min(100, Math.floor((postCount.done / postCount.total) * 100)) : null}
-                      name={`${post.name}${postQueue.length > 1 ? ` (+대기 ${postQueue.length - 1})` : ""}`}
-                      right={
-                        postCount
-                          ? postStep === "scan"
-                            ? `${postCount.done.toLocaleString()} / ${postCount.total.toLocaleString()}쪽`
-                            : `그림 ${postCount.done.toLocaleString()} / ${postCount.total.toLocaleString()}장`
-                          : ""
-                      }
-                      below={
-                        <span className="flex items-center gap-2.5" title={POST_STEPS[stepIndex(postStep)].doing}>
-                          {POST_STEPS.map((s, i) => {
-                            const at = stepIndex(postStep);
-                            return (
-                              <span
-                                key={s.id}
-                                className={`flex items-center gap-1 ${
-                                  i === at ? "text-sky-300 font-semibold" : i < at ? "text-slate-400" : "text-slate-600"
-                                }`}
-                              >
-                                <span
-                                  className={`w-1.5 h-1.5 rounded-full ${
-                                    i === at ? "bg-sky-400" : i < at ? "bg-slate-400" : "border border-slate-600"
-                                  }`}
-                                />
-                                {s.dot}
-                              </span>
-                            );
-                          })}
-                        </span>
-                      }
+                      pct={allPrinted ? 100 : totalPages ? Math.floor((printedPages / totalPages) * 100) : 0}
+                      idle
+                      name={allPrinted ? "모든 문서 인쇄 끝" : "인쇄 멈춤"}
+                      right={printRight}
+                      reserve={pageReserve}
                     />
                   ) : (
-                    <Lane color="bg-sky-400" pct={0} idle name="인쇄가 끝난 문서를 기다리는 중" right="" />
+                    <Lane color="bg-amber-400" pct={null} name="문서를 여는 중…" right={printRight} reserve={pageReserve} />
                   )}
-                </div>
+                  {/* PDF 만들기 · 찢어진 그림 — 인쇄가 끝난 문서(인쇄와 동시에 다른 문서에서 돌아감).
+                      단계 점은 처음부터 보이고, 오른쪽엔 단계의 숫자(찾기 n/N쪽, 합치기 그림 n/N장) */}
+                  <Lane
+                    color="bg-sky-400"
+                    pct={
+                      running && post
+                        ? postCount
+                          ? Math.min(100, Math.floor((postCount.done / postCount.total) * 100))
+                          : null
+                        : allFinished
+                          ? 100
+                          : 0
+                    }
+                    idle={!(running && post)}
+                    name={
+                      running && post
+                        ? `${post.name}${postQueue.length > 1 ? ` (+대기 ${postQueue.length - 1})` : ""}`
+                        : allFinished
+                          ? "모든 PDF 만들기 끝"
+                          : running
+                            ? "인쇄가 끝난 문서를 기다리는 중"
+                            : "PDF 만들기 멈춤"
+                    }
+                    right={postRight}
+                    reserve={postReserve}
+                    below={
+                      <StepDots
+                        steps={POST_STEPS}
+                        at={running && postStep ? stepIndex(postStep) : allFinished ? POST_STEPS.length : -1}
+                        activeText="text-sky-300"
+                        activeDot="bg-sky-400"
+                        title={running && postStep ? POST_STEPS[stepIndex(postStep)].doing : undefined}
+                      />
+                    }
+                  />
+                </Lanes>
               </div>
-            )}
-            {status === "done" && summary && (
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                <span
-                  className={`flex items-center gap-1 font-bold text-base ${summary.failed ? "text-red-400" : summary.cancelled ? "text-amber-300" : "text-emerald-400"}`}
-                >
-                  {summary.failed ? <AlertCircle className="w-5 h-5" /> : <CheckCircle className="w-5 h-5" />}
-                  {summary.cancelled ? "PDF 변환 중단" : "PDF 변환 완료"}
-                </span>
-                <span className="bg-rose-500/10 text-rose-200 px-2.5 py-1 rounded-lg text-sm font-semibold">
-                  PDF {summary.made}개{summary.pages > 0 && ` · ${summary.pages.toLocaleString()}쪽`}
-                </span>
-                {summary.failed > 0 && (
-                  <span className="bg-red-500/15 text-red-300 ring-1 ring-red-400/30 px-2.5 py-1 rounded-lg text-sm font-semibold">
-                    실패 {summary.failed}
-                  </span>
-                )}
-                {summary.cancelled > 0 && (
-                  <span className="bg-amber-400/15 text-amber-200 ring-1 ring-amber-400/30 px-2.5 py-1 rounded-lg text-sm font-semibold">
-                    취소 {summary.cancelled}
-                  </span>
-                )}
-              </div>
-            )}
-            {status === "error" && (
-              <p className="flex items-center gap-1.5 text-red-300 text-sm">
-                <AlertCircle className="w-4 h-4 text-red-400" /> {errorMessage}
-              </p>
-            )}
-            {(status === "idle" || status === "ready" || status === "scanning") && (
+            ) : (
               <p className="text-slate-600 text-sm text-center px-2">
                 {blocked ||
                   (files.length ? "'PDF 변환 시작'을 누르면 진행 상황이 표시됩니다" : "문서를 추가하면 시작할 수 있습니다")}

@@ -876,12 +876,14 @@ class _Distiller(threading.Thread):
 
         last = [0.0, ""]
 
-        def step(what, done=0, total=0):            # 화면: 찾는 중 n/N쪽 → 합치는 중 n/N장 → 다시 변환 → 확인
+        def step(what, done=0, total=0, pics=None, pics_total=None):
+            # 화면: 찾는 중 n/N쪽 → 합치는 중(합친 그림 n / 찢어진 그림 N개) → 다시 변환 → 확인
             now = time.monotonic()
             if what == last[1] and done not in (0, total) and now - last[0] < 0.3:
                 return
             last[0], last[1] = now, what
-            emit("stitching", index=r.index, step=what, done=done, total=total)
+            extra = {} if pics_total is None else {"pics": pics, "picsTotal": pics_total}
+            emit("stitching", index=r.index, step=what, done=done, total=total, **extra)
 
         skipped = {}                                # key → (쪽 0부터, 이유) — 찢어진 채로 둔 그림
         alpha_keys = set()                          # 투명 무늬(ps_stitch._dithers)의 key — 그림과 따로 알린다

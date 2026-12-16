@@ -1177,7 +1177,11 @@ class _Pdf:
 def stitch(ps_path: str, pdf_path: str, out_ps: str, heartbeat=None, progress=None, jpeg: bool = True,
            skip=(), failed=None, alpha: str = "", veils=()) -> list:
     """1차 PDF(pdf_path)에서 조각난 띠 묶음만 합친 PS를 out_ps에 쓴다.
-    progress(단계, 한 것, 전체): "scan" = 살펴본 쪽 / 쪽 수, "merge" = 합친 그림 / 합칠 그림.
+    progress(단계, 한 것, 전체[, 그림, 그림 전체]): "scan" = 살펴본 쪽 / 쪽 수, "merge" = 고친 것 / 고칠 것
+    (찢어진 그림 + 그러데이션 + 투명) — merge는 그중 찢어진 그림(조각난 도형 포함)만 따로 센 합친 것·전체도 넘긴다
+    (합치다 실패한 그림은 합친 수에 넣지 않는다)
+    (화면은 '합친 그림 / 찢어진 그림'을 보여 준다 — 그러데이션까지 '그림'으로 세면 로그의 '찢어진 그림 5개'와
+    어긋났다, 사용자 의견 2026-12-16).
     skip: 합치지 않을 묶음의 key((쪽, PS 위치) — 앞선 시도에서 확인에 실패한 것).
     failed: 주면 합치다 오류가 난 묶음을 {key, page, reason, alpha?}으로 담고 그 묶음만 건너뛴다(없으면 오류를 올림).
     alpha: 비어 있지 않으면 투명(_dithers, _rows)을 바꾸지 않는다 — 찾은 것은 이 이유로 failed에 담는다
@@ -1270,9 +1274,11 @@ def stitch(ps_path: str, pdf_path: str, out_ps: str, heartbeat=None, progress=No
                                                    parts=[], box=_dev_box(rect, M), width=u0["iw"], height=len(run)))
         if not torn:
             return []
-        merged, done = [], 0
+        merged, done, pics = [], 0, 0
         total = sum(len(v) for v in torn.values())
-        step("merge", 0, total)
+        # 찢어진 그림 = 그러데이션·투명이 아닌 것(_groups · _shapes)
+        pics_total = sum(1 for v in torn.values() for t in v if not t.get("grad") and not t.get("alpha"))
+        step("merge", 0, total, 0, pics_total)
         with open(out_ps, "wb") as out:
             for k, seg in enumerate(_segments(ps_path)):
                 beat()
@@ -1296,7 +1302,7 @@ def stitch(ps_path: str, pdf_path: str, out_ps: str, heartbeat=None, progress=No
                         t["jpeg"] = False
                         merged.append(t)
                         done += 1
-                        step("merge", done, total)
+                        step("merge", done, total, pics, pics_total)
                 for g in _groups(seg):
                     t = want.get(g[0]["start"])
                     if t is not None:
@@ -1311,8 +1317,9 @@ def stitch(ps_path: str, pdf_path: str, out_ps: str, heartbeat=None, progress=No
                         edits.append(edit)
                         merged.append(t)
                         done += 1
+                        pics += 1
                         beat()
-                        step("merge", done, total)
+                        step("merge", done, total, pics, pics_total)
                 for d in _dithers(seg):
                     t = want.get(d["start"])
                     if t is not None and t.get("alpha") and not t.get("veil"):
@@ -1320,7 +1327,7 @@ def stitch(ps_path: str, pdf_path: str, out_ps: str, heartbeat=None, progress=No
                         t["jpeg"] = False
                         merged.append(t)
                         done += 1
-                        step("merge", done, total)
+                        step("merge", done, total, pics, pics_total)
                 runs = _row_runs(seg)
                 for run in _shapes(runs):
                     t = want.get(run[0]["start"])
@@ -1336,8 +1343,9 @@ def stitch(ps_path: str, pdf_path: str, out_ps: str, heartbeat=None, progress=No
                         edits.append([run[0]["start"], run[-1]["end"], blob])
                         merged.append(t)
                         done += 1
+                        pics += 1
                         beat()
-                        step("merge", done, total)
+                        step("merge", done, total, pics, pics_total)
                 for run in (_rows(runs) if veils else ()):
                     t = want.get(run[0]["start"])
                     if t is not None and t.get("veil"):
@@ -1354,7 +1362,7 @@ def stitch(ps_path: str, pdf_path: str, out_ps: str, heartbeat=None, progress=No
                         merged.append(t)
                         done += 1
                         beat()
-                        step("merge", done, total)
+                        step("merge", done, total, pics, pics_total)
                 pos = 0
                 view = memoryview(seg)                     # 쪽이 수백 MB일 수 있다 — 잘라 복사하지 않고 쓴다
                 for s, e, blob in sorted(edits, key=lambda t: t[0]):
