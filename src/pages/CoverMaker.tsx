@@ -9,6 +9,7 @@ import gramIcon from "../assets/cover/gram.svg";
 import sizeIcon from "../assets/cover/size.svg";
 import pagesIcon from "../assets/cover/pages.svg";
 import { useReportBusy } from "../widget/useWidget";
+import { openFolder } from "../api";
 
 /**
  * 표지 제작 (KS-AutoCover 이식). 페이지수 · 용지 · 두께 · 인쇄 방식으로 책등 폭을 계산해, 편집 용지별
@@ -422,19 +423,6 @@ export default function CoverMaker() {
     attach(paths);
   };
 
-  const openFolderPath = async (folderPath: string) => {
-    if (!folderPath) return;
-    try {
-      await fetch("/api/open-folder", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: folderPath }),
-      });
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
   /* ── 옵션 ── */
 
   const setPaper = (i: number) => {
@@ -690,7 +678,7 @@ export default function CoverMaker() {
           {lastDir && (
             <div className="flex gap-2 mt-3 shrink-0">
               <button
-                onClick={() => openFolderPath(lastDir)}
+                onClick={() => openFolder(lastDir)}
                 className="flex-1 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors no-drag"
               >
                 <FolderOpen className="w-[18px] h-[18px]" /> 폴더 열기

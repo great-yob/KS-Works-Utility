@@ -49,7 +49,7 @@ Notes:
 - There are **no automated tests**; `lint` (tsc) is the only static check. Python workers are tested by hand against real documents in `D:\작업방\`.
 - A dev Electron run (`!app.isPackaged`) keeps its settings in `%APPDATA%\ks-works-utility-dev\`, not the installed app's `%APPDATA%\ks-works-utility\` — never edit or delete files there (the user's real settings); test an installed/packaged exe with `--user-data-dir=<scratch folder>`.
 - In a sandboxed shell, launch Electron with `env -u ELECTRON_RUN_AS_NODE node_modules/.bin/electron .` — if `ELECTRON_RUN_AS_NODE=1` leaks in, Electron runs as plain Node and crashes on `app.commandLine`.
-- ⚠ **The app runs `resources/*/*.exe` even in dev.** After changing any `python_worker/*.py`, rebuild the exe (`worker.py` → both exes) — commands and the load-bearing hidden imports: [build-workers](docs/modules/build-workers.md). `python_worker/hwp_worker.spec` is the source of truth for the hwp_worker hidden imports.
+- ⚠ **The app runs `resources/*/*.exe` even in dev.** After changing any `python_worker/*.py`, rebuild the worker (`worker.py` → both workers; each is a whole folder) — commands and the load-bearing hidden imports: [build-workers](docs/modules/build-workers.md). `python_worker/hwp_worker.spec` is the source of truth for the hwp_worker hidden imports.
 - Releases: say "릴리스" → project skill `.claude/skills/release/`.
 
 ## Architecture
@@ -70,7 +70,7 @@ Endpoints: each utility's routes are listed in its module doc. Legacy ones (`/ap
 
 All temp work happens in `os.tmpdir()/pdf-compressor-temp`; entries older than a day are swept at startup (jobs killed mid-run leave them). Nothing is uploaded: every route takes the dropped files' absolute paths as small JSON. Shared server helpers are in `api-modules/shared.ts` (`tempDir`, `makeWorkDir`/`removeWorkDir`, `parseNdjson`, `runHwpWorkerJob`, `getHwpWorkerCommand`, `electronClipboard`, resource paths).
 
-**NDJSON convention**: workers print one JSON object per line on stdout; the server pipes raw chunks through; the frontend reads with a **line buffer** (chunk boundaries can split a JSON line — the streaming pages carry the partial last line over to the next chunk; copy that pattern for new streaming utilities).
+**NDJSON convention**: workers print one JSON object per line on stdout; the server pipes raw chunks through; the frontend reads with `readNdjson(response, onEvent)` from `src/api.ts` (a **line buffer**: chunk boundaries can split a JSON line, so the partial last line is carried over to the next chunk) — use it for new streaming utilities. `openFolder(path)` there backs every "폴더 열기" button.
 
 ### 2. Electron shell (`electron-main.ts` + `preload.ts`)
 
@@ -82,7 +82,7 @@ All temp work happens in `os.tmpdir()/pdf-compressor-temp`; entries older than a
 
 ### 3. Python workers (`python_worker/`)
 
-Standalone PyInstaller exes invoked by the server via `execFile`/`spawn`; they print NDJSON to stdout. **Never write relative-path debug/log files from the workers** — the CWD of a spawned worker in an installed app can be read-only, and an unguarded `open("foo.log","w")` kills the whole worker (this happened).
+Standalone PyInstaller **onedir** builds (`resources/<worker>/<worker>.exe` + `_internal/`; onefile cost ~1.2 s of unpacking per launch — see [build-workers](docs/modules/build-workers.md)) invoked by the server via `execFile`/`spawn`; they print NDJSON to stdout. **Never write relative-path debug/log files from the workers** — the CWD of a spawned worker in an installed app can be read-only, and an unguarded `open("foo.log","w")` kills the whole worker (this happened).
 - `image_worker.exe` = `worker.py` (이미지 변환; also the metafile renderer `hwp_worker` imports).
 - `hwp_worker.exe` = `hwp_worker.py` + every `hwp_*.py` / `ps_stitch.py`. One exe, several argument schemes: `--scan`/`--input …` (삽입그림 정리), `--merge-scan`/`--merge` (합본), `--cover-*` (표지), `--pdf-info`/`--pdf`/`--pdf-cleanup` (PDF 변환). The job commands are dispatched at the top of `hwp_worker.main()` and end with `os._exit` so an abandoned COM thread can't hold the process.
 - Helper imports are **guarded** where a missing module must not break the core job (page map, rotation, link, cell fill, stitch) — which is also why a missing PyInstaller hidden import fails *silently*.
@@ -93,7 +93,7 @@ Standalone PyInstaller exes invoked by the server via `execFile`/`spawn`; they p
 
 ### Frontend (`src/`)
 
-Vite + React 19 + React Router + Tailwind v4 + `lucide-react`. Pages live in `src/pages/`; all talk to the server purely over `fetch` to relative `/api/*` URLs. Each page is a 4-panel layout (sidebar + 옵션 / 파일드롭 / 진행및결과), where the file-drop and progress-result panels are stacked vertically and the progress-result panel has a terminal-style log window; every panel has a small `ResetButton` (`src/components/ResetButton.tsx`) in its header. The progress panel takes most of the height (`grid-rows-[minmax(0,2fr)_minmax(0,5fr)]`; merger and PDF 변환 2fr/3fr, so their file lists have room). Base font sizes were raised one step app-wide (body `text-base`/`text-sm`, nothing below 13px; panel titles `text-[15px] font-bold`) — keep new UI at that scale. Drop zones say 첨부, not 드래그 (owner's wording). Dropdowns: `src/components/Dropdown.tsx`.
+Vite + React 19 + React Router + Tailwind v4 + `lucide-react`. Pages live in `src/pages/`; all talk to the server purely over `fetch` to relative `/api/*` URLs. Each page is a 4-panel layout (sidebar + 옵션 / 파일드롭 / 진행및결과), where the file-drop and progress-result panels are stacked vertically and the progress-result panel has a terminal-style log window; every panel has a small `ResetButton` (`src/components/ResetButton.tsx`) in its header. The progress panel takes most of the height (`grid-rows-[minmax(0,2fr)_minmax(0,5fr)]`; merger and PDF 변환 2fr/3fr, so their file lists have room). Fonts are **bundled, not loaded from a CDN**: Pretendard 1.3.9 static (weights 300–800 that the UI uses, declared in `src/fonts.css`) and JetBrains Mono 400/500/600 (`@fontsource`) — a PC that blocks CDNs used to fall back to another font and re-wrap text; a new weight class (`font-thin`/`font-black`) needs its `@font-face` added there. Base font sizes were raised one step app-wide (body `text-base`/`text-sm`, nothing below 13px; panel titles `text-[15px] font-bold`) — keep new UI at that scale. Drop zones say 첨부, not 드래그 (owner's wording). Dropdowns: `src/components/Dropdown.tsx`.
 
 **Light/dark theme** (`<html data-theme>`; [theme](docs/modules/theme.md)): write UI for dark with the role colours — `bg-panel`/`bg-fill`/`border-line`/`text-ink`/`bg-shade/N`, never `bg-white/N`·`border-white/N`·plain `text-white` (they vanish in light; `text-white` only on saturated solid buttons). slate 50–600 and accent 100–400 auto-darken in light; `brightness-125` is dark-only. Settings (theme, widget, last mode) persist in `userData/settings.json` via `electronAPI.getSettings/setSettings` — not localStorage, whose origin changes with the random prod port.
 

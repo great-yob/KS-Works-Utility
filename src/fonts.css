@@ -1,0 +1,43 @@
+/*
+ * 앱 글꼴 — 앱 안에 넣어 둔다(예전엔 CDN에서 받아, 외부 접속이 막힌 PC에서는 다른 글꼴로 바뀌어
+ * 줄바꿈이 달라질 수 있었다). Pretendard 1.3.9 static(예전 CDN과 같은 파일), 화면이 쓰는 굵기만:
+ * 300 font-light · 400 기본 · 500 medium · 600 semibold · 700 bold · 800 extrabold.
+ * 새 굵기(font-thin, font-black 등)를 쓰면 여기에 추가할 것 — 없으면 가까운 굵기로 대체된다.
+ * Pretendard: SIL Open Font License 1.1 (node_modules/pretendard/LICENSE).
+ */
+@font-face {
+  font-family: 'Pretendard';
+  font-weight: 300;
+  font-display: swap;
+  src: local('Pretendard Light'), url('../node_modules/pretendard/dist/web/static/woff2/Pretendard-Light.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Pretendard';
+  font-weight: 400;
+  font-display: swap;
+  src: local('Pretendard Regular'), url('../node_modules/pretendard/dist/web/static/woff2/Pretendard-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Pretendard';
+  font-weight: 500;
+  font-display: swap;
+  src: local('Pretendard Medium'), url('../node_modules/pretendard/dist/web/static/woff2/Pretendard-Medium.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Pretendard';
+  font-weight: 600;
+  font-display: swap;
+  src: local('Pretendard SemiBold'), url('../node_modules/pretendard/dist/web/static/woff2/Pretendard-SemiBold.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Pretendard';
+  font-weight: 700;
+  font-display: swap;
+  src: local('Pretendard Bold'), url('../node_modules/pretendard/dist/web/static/woff2/Pretendard-Bold.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Pretendard';
+  font-weight: 800;
+  font-display: swap;
+  src: local('Pretendard ExtraBold'), url('../node_modules/pretendard/dist/web/static/woff2/Pretendard-ExtraBold.woff2') format('woff2');
+}

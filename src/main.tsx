@@ -3,6 +3,10 @@ import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import DockApp from './widget/Dock.tsx';
 import {applyInitialTheme} from './theme';
+import '@fontsource/jetbrains-mono/400.css';
+import '@fontsource/jetbrains-mono/500.css';
+import '@fontsource/jetbrains-mono/600.css';
+import './fonts.css';
 import './index.css';
 
 applyInitialTheme();

@@ -15,6 +15,8 @@ export interface ActiveFileState {
   status: "idle" | "selected" | "compressing" | "success" | "error";
   errorMessage?: string;
   result?: CompressionResult;
+  /** 실패했을 때 그때까지의 압축 로그(성공하면 result.logs). */
+  logs?: string[];
 }
 
 export interface TargetOption {

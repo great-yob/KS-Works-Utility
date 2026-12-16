@@ -14,6 +14,7 @@ import {
 import ResetButton from "../components/ResetButton";
 import LogView, { log, CHIP_BASE, type LogEntry } from "../components/LogView";
 import { useReportBusy } from "../widget/useWidget";
+import { openFolder, readNdjson } from "../api";
 
 /**
  * PDF 변환 (KS-AutoCover 이식). 고른 버전의 한글을 숨겨 띄워 문서를 열고 Adobe PDF 프린터로 인쇄한다 —
@@ -290,106 +291,88 @@ export default function HwpToPdf() {
         const data = await response.json().catch(() => ({}));
         throw new Error(data.error || "변환을 시작하지 못했습니다.");
       }
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder("utf-8");
-      let buffer = ""; // NDJSON 한 줄이 청크 경계에서 잘려도 이어붙이도록 버퍼링
       let sawError = false;
       let made = 0;
       let failed = 0;
       let madePages = 0;
 
-      while (true) {
-        const { done, value } = await reader.read();
-        buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
-        const parts = buffer.split("\n");
-        buffer = done ? "" : parts.pop() ?? "";
-
-        for (const line of parts) {
-          if (!line.trim()) continue;
-          let data: any;
-          try {
-            data = JSON.parse(line);
-          } catch {
-            continue;
-          }
-          switch (data.event) {
-            case "pages":
-              patch(data.index, { pages: data.pages || undefined });
-              break;
-            case "printing": {
-              const pages = data.pages || 0;
-              patch(data.index, { stage: "printing", sent: data.page, ...(pages ? { pages } : {}) });
-              setLive({ index: data.index, name: names[data.index] ?? "", page: data.page, pages, phase: "print" });
-              break;
-            }
-            case "stitching":
-              // 인쇄가 끝난 문서의 PDF를 만든 뒤 찢어진 그림을 합치는 동안 — 멈춘 것처럼 보이지 않게
-              patch(data.index, {
-                stage: "stitch",
-                stitch: { step: data.step as StitchStep, done: data.done || 0, total: data.total || 0 },
-              });
-              break;
-            case "printed":
-              patch(data.index, { stage: "pdf" });
-              setLive((l) => (l && l.index === data.index ? { ...l, page: l.pages || l.page, phase: "pdf" } : l));
-              break;
-            case "file": {
-              setProgress({ done: data.done, total: data.total });
-              setLive((l) => (l && l.index === data.index ? null : l));
-              if (data.ok) {
-                made += 1;
-                madePages += data.pages || 0;
-                patch(data.index, { outcome: "ok", out: data.out, stage: undefined, stitch: undefined });
-              } else if (data.error === CANCELLED) {
-                patch(data.index, { note: data.error, stage: undefined, stitch: undefined }); // 취소는 실패로 치지 않는다
-              } else {
-                failed += 1;
-                patch(data.index, { outcome: "fail", note: data.error, stage: undefined, stitch: undefined });
-                addLogs(log("실패", `${data.name}: ${data.error}`, "fail"));
-              }
-              break;
-            }
-            case "stitch": {
-              // 한글 2010이 띠로 나눠 인쇄해 찢어진 그림 → PostScript에서 한 장으로 합침(ps_stitch).
-              // 성공은 한 줄로 짧게, 실패는 그림 단위(건너뛴 그림만 찢어진 채) — 남은 쪽과 이유만.
-              const name = names[data.index] ?? "";
-              if (data.ok) addLogs(log("조각", `${name}: 찢어진 그림 ${data.groups}개 합침`, "success"));
-              if (data.skipped) {
-                const where = pageList(data.skippedPages);
-                const why = data.message ? ` — ${data.message}` : "";
-                addLogs(log("조각", `${name}: 찢어진 채 남음 ${data.skipped}개${where}${why}`, "warn"));
-              } else if (!data.ok) {
-                addLogs(log("조각", `${name}: 찢어진 그림을 합치지 못함 — ${data.message}`, "warn"));
-              }
-              break;
-            }
-            case "warn":
-              addLogs(log("주의", data.message, "warn"));
-              break;
-            case "done": {
-              const skipped = data.cancelled ? data.total - data.made - failed : 0;
-              setSummary({ made: data.made, failed, cancelled: skipped, pages: madePages });
-              // 결과는 위 요약(PDF n개 · 쪽 · 실패 · 취소)에 나온다 — 요약이 안 뜨는 '하나도 못 만들고 취소'만 로그로
-              if (data.cancelled && !data.made) addLogs(log("취소", "변환을 취소함 — 만든 PDF 없음", "warn"));
-              break;
-            }
-            case "error":
-              sawError = true;
-              addLogs(log("오류", data.error, "fail"));
-              break;
-            case "complete":
-              dir = data.outputDir || "";
-              if (data.cancelled) {
-                finalStatus = made ? "done" : "ready";
-              } else if (made === 0) {
-                finalStatus = "error";
-                if (!sawError) addLogs(log("오류", "PDF를 만들지 못함", "fail"));
-              }
-              break;
-          }
+      await readNdjson(response, (data) => {
+      switch (data.event) {
+        case "pages":
+          patch(data.index, { pages: data.pages || undefined });
+          break;
+        case "printing": {
+          const pages = data.pages || 0;
+          patch(data.index, { stage: "printing", sent: data.page, ...(pages ? { pages } : {}) });
+          setLive({ index: data.index, name: names[data.index] ?? "", page: data.page, pages, phase: "print" });
+          break;
         }
-        if (done) break;
+        case "stitching":
+          // 인쇄가 끝난 문서의 PDF를 만든 뒤 찢어진 그림을 합치는 동안 — 멈춘 것처럼 보이지 않게
+          patch(data.index, {
+            stage: "stitch",
+            stitch: { step: data.step as StitchStep, done: data.done || 0, total: data.total || 0 },
+          });
+          break;
+        case "printed":
+          patch(data.index, { stage: "pdf" });
+          setLive((l) => (l && l.index === data.index ? { ...l, page: l.pages || l.page, phase: "pdf" } : l));
+          break;
+        case "file": {
+          setProgress({ done: data.done, total: data.total });
+          setLive((l) => (l && l.index === data.index ? null : l));
+          if (data.ok) {
+            made += 1;
+            madePages += data.pages || 0;
+            patch(data.index, { outcome: "ok", out: data.out, stage: undefined, stitch: undefined });
+          } else if (data.error === CANCELLED) {
+            patch(data.index, { note: data.error, stage: undefined, stitch: undefined }); // 취소는 실패로 치지 않는다
+          } else {
+            failed += 1;
+            patch(data.index, { outcome: "fail", note: data.error, stage: undefined, stitch: undefined });
+            addLogs(log("실패", `${data.name}: ${data.error}`, "fail"));
+          }
+          break;
+        }
+        case "stitch": {
+          // 한글 2010이 띠로 나눠 인쇄해 찢어진 그림 → PostScript에서 한 장으로 합침(ps_stitch).
+          // 성공은 한 줄로 짧게, 실패는 그림 단위(건너뛴 그림만 찢어진 채) — 남은 쪽과 이유만.
+          const name = names[data.index] ?? "";
+          if (data.ok) addLogs(log("조각", `${name}: 찢어진 그림 ${data.groups}개 합침`, "success"));
+          if (data.skipped) {
+            const where = pageList(data.skippedPages);
+            const why = data.message ? ` — ${data.message}` : "";
+            addLogs(log("조각", `${name}: 찢어진 채 남음 ${data.skipped}개${where}${why}`, "warn"));
+          } else if (!data.ok) {
+            addLogs(log("조각", `${name}: 찢어진 그림을 합치지 못함 — ${data.message}`, "warn"));
+          }
+          break;
+        }
+        case "warn":
+          addLogs(log("주의", data.message, "warn"));
+          break;
+        case "done": {
+          const skipped = data.cancelled ? data.total - data.made - failed : 0;
+          setSummary({ made: data.made, failed, cancelled: skipped, pages: madePages });
+          // 결과는 위 요약(PDF n개 · 쪽 · 실패 · 취소)에 나온다 — 요약이 안 뜨는 '하나도 못 만들고 취소'만 로그로
+          if (data.cancelled && !data.made) addLogs(log("취소", "변환을 취소함 — 만든 PDF 없음", "warn"));
+          break;
+        }
+        case "error":
+          sawError = true;
+          addLogs(log("오류", data.error, "fail"));
+          break;
+        case "complete":
+          dir = data.outputDir || "";
+          if (data.cancelled) {
+            finalStatus = made ? "done" : "ready";
+          } else if (made === 0) {
+            finalStatus = "error";
+            if (!sawError) addLogs(log("오류", "PDF를 만들지 못함", "fail"));
+          }
+          break;
       }
+      });
     } catch (e: any) {
       finalStatus = "error";
       addLogs(log("오류", e.message || "통신 오류로 중단됨", "fail"));
@@ -406,19 +389,6 @@ export default function HwpToPdf() {
     setCancelling(true);
     try {
       await fetch("/api/hwp-pdf/cancel", { method: "POST" });
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const openFolderPath = async (folderPath: string) => {
-    if (!folderPath) return;
-    try {
-      await fetch("/api/open-folder", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: folderPath }),
-      });
     } catch (e) {
       console.error(e);
     }
@@ -835,7 +805,7 @@ export default function HwpToPdf() {
           <div className="flex gap-2 mt-3 shrink-0">
             {status === "done" && outputDir && (
               <button
-                onClick={() => openFolderPath(outputDir)}
+                onClick={() => openFolder(outputDir)}
                 className="flex-1 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors no-drag"
               >
                 <FolderOpen className="w-[18px] h-[18px]" /> 폴더 열기

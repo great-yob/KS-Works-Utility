@@ -3,7 +3,11 @@
 Ghostscript 10.07.1 from `resources/ghostscript/bin/` — only `gswin64c.exe` + `gsdll64.dll` (see [build-workers.md](build-workers.md)). Output: `압축_<name>.pdf` beside the original.
 
 ## API
-- `POST /api/compress` — JSON `{ path, targetSize }`: Ghostscript reads the original **in place** (no upload, so no size cap), runs the size-targeting loop (see below), copies the chosen attempt to `압축_<name>.pdf` beside the original and deletes it from the temp dir; responds `{ fileName, outputDir, originalSize, compressedSize, logs }`. A failed copy is an error. (Until 2026-12 the page uploaded the whole PDF through multer, and the chosen attempt stayed in the temp dir — only a never-called `/api/download` would have removed it.)
+- `POST /api/compress` — JSON `{ path, targetSize }`: Ghostscript reads the original **in place** (no upload, so no size cap), runs the size-targeting loop (see below), copies the chosen attempt to `압축_<name>.pdf` beside the original and deletes it from the temp dir. A missing file is a plain 400; everything else **streams NDJSON**: `{ event: "progress", attempt, dpi, q, page, pages }` per page of each attempt, then `{ event: "complete", fileName, outputDir, originalSize, compressedSize, logs }` or `{ event: "error", error, logs }` (a failed copy is an error; a failed Ghostscript run also deletes its half-written attempt). (Until 2026-12 the page uploaded the whole PDF through multer, and the chosen attempt stayed in the temp dir — only a never-called `/api/download` would have removed it.)
+
+## Real progress (2026-12)
+
+Ghostscript runs **without `-dQUIET`** so its stdout gives `Processing pages 1 through N.` and then `Page k` per page (`runGhostscript()` in `server.ts` parses them; banner lines are ignored). The page shows the current attempt (`시도 N · DPI · JPEG q`) and its pages as the ring (`k / N쪽`) — the ring restarts at each attempt, because the number of attempts isn't known in advance. Measured: 384-page 57 MB PDF, first progress after 0.04 s, no slowdown against `-dQUIET`. The ring used to be fake (random increments up to 95%). Progress stays out of the log (owner's rule); the log comes with `complete`/`error`.
 
 ## Compression algorithm (`/api/compress`)
 

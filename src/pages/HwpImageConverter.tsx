@@ -12,6 +12,7 @@ import {
 import ResetButton from "../components/ResetButton";
 import LogView, { log, type LogEntry } from "../components/LogView";
 import { useReportBusy } from "../widget/useWidget";
+import { openFolder, readNdjson } from "../api";
 
 /* ─────────────── 타입 ─────────────── */
 
@@ -376,10 +377,6 @@ export default function HwpImageConverter() {
         body: JSON.stringify({ path: state.filePath, mode, sizeAdjust, link: linkOut, cellFill: cellFillOut }),
       });
 
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error("No reader from response");
-      const decoder = new TextDecoder("utf-8");
-
       let converted = 0;
       let skippedCount = 0;
       let outputDir = "";
@@ -391,131 +388,119 @@ export default function HwpImageConverter() {
       let cellFilled = 0;
       let result = { converted: 0, skipped: 0 };
 
-      let buffer = ""; // NDJSON 한 줄이 청크 경계에서 잘려도 이어붙이도록 버퍼링
-      while (true) {
-        const { done, value } = await reader.read();
-        buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
-        const parts = buffer.split("\n");
-        buffer = done ? "" : parts.pop() ?? "";
-        const lines = parts.filter((l) => l.trim());
-
-        for (const line of lines) {
-          try {
-            const data = JSON.parse(line);
-
-            const add = (...entries: LogEntry[]) => {
-              logs = [...logs, ...entries];
-              setState((prev) => ({ ...prev, convertedCount: converted, skippedCount, logs }));
-            };
-            if (data.event === "progress") {
-              // 성공 줄은 '자세히'에만 — 수백 줄이 되면 실패가 묻힌다. 실패는 늘 보인다.
-              if (data.success) {
-                converted++;
-                // nameExt: 이름의 확장자가 실제 내용(from)과 달랐던 그림. kept면 이름만 맞춤.
-                const text = data.nameExt
-                  ? data.kept
-                    ? `${data.name}: 확장자만 ${data.nameExt} → ${data.to} (재압축 없음)`
-                    : `${data.name}: ${data.nameExt}(실제 ${data.from}) → ${data.to}`
-                  : `${data.name}: ${data.from} → ${data.to}`;
-                add(log("변환", text, "success", { ...pageInfo(data), detail: true }));
-              } else {
-                skippedCount++;
-                add(log("실패", `${data.name}: ${data.message || "알 수 없는 오류"}`, "fail", pageInfo(data)));
-              }
-            } else if (data.event === "done") {
-              result = { converted: data.totalConverted, skipped: data.totalSkipped };
-            } else if (data.event === "size") {
-              add(log("사이즈", `${data.name ? `${data.name}: ` : ""}${data.message}`, "size", { ...pageInfo(data), detail: true }));
-            } else if (data.event === "rotate") {
-              // 바로 세운 그림은 '자세히'에, 그대로 둔 그림은 PDF 변환 전 직접 확인하도록 오류로.
-              add(
-                data.success
-                  ? log("회전", `${data.name}: ${data.message}`, "rotate", { ...pageInfo(data), detail: true })
-                  : log("회전 유지", `${data.name}: ${data.message}`, "fail", pageInfo(data))
-              );
-            } else if (data.event === "wrap") {
-              // 투명 배경 그림을 '글 앞으로' → '글 뒤로'(JPG의 흰 바탕이 글자를 가리지 않게).
-              wrapped++;
-              add(log("배치", `${data.name}: ${data.message}`, "layout", { ...pageInfo(data), detail: true }));
-            } else if (data.event === "rotateDone") {
-              if (data.fixed) add(log("회전", `회전된 그림 ${data.fixed}개 바로 세움`, "rotate"));
-            } else if (data.event === "approx") {
-              add(log("안내", `${data.fromPage}쪽부터 쪽 번호는 근사치 (~ 표시, 표가 여러 쪽에 걸침)`));
-            } else if (data.event === "unused") {
-              const names = (data.names as string[] | undefined) ?? [];
-              const more = data.count > names.length ? ` 외 ${data.count - names.length}개` : "";
-              add(
-                log("제외", `문서에서 쓰지 않는 그림 ${data.count}개는 건너뜀`),
-                log("제외", `${names.join(", ")}${more}`, "info", { detail: true })
-              );
-            } else if (data.event === "link") {
-              // 링크를 건 그림 하나: 원래 이름 → 폴더 안 파일 이름(쪽 순서, 실제 쪽 기준).
-              // 이 줄의 칩은 파일 이름과 같은 실제 쪽이다(인쇄 번호가 다르면 printedPage).
-              const where = typeof data.page === "number"
-                ? { chipTitle: `문서의 ${data.page}번째 쪽${data.printedPage ? ` · 인쇄 번호 ${data.printedPage}` : ""}` }
-                : {};
-              add(log("링크", `${data.from} → ${data.name}`, "success", { ...pageInfo(data), ...where, detail: true }));
-            } else if (data.event === "linkDone") {
-              linked = data.linked || 0;
-              const kept = (data.kept as string[] | undefined) ?? [];
-              if (data.error) {
-                add(log("링크", data.error, "fail"));
-              } else if (!linked) {
-                add(log("링크", "링크를 걸 그림 없음"));
-              } else {
-                add(log("링크", `그림 ${linked}개 → '${data.folder}' 폴더로 꺼내 링크 (문서와 함께 두세요)`, "success"));
-              }
-              if (kept.length) {
-                add(
-                  log("링크", `링크를 걸 수 없는 형식 ${kept.length}개는 문서에 포함된 채로 둠`, "warn"),
-                  log("링크", kept.join(", "), "info", { detail: true })
-                );
-              }
-            } else if (data.event === "cellFill") {
-              // 셀 배경 → 그림 개체로 꺼낸 셀은 '자세히'에, 그대로 둔 셀은 사유와 함께 주의 줄로.
-              const who = data.name ? `${data.name}: ` : "";
-              add(
-                data.success
-                  ? log("셀 배경", `${who}${data.message}`, "success", { ...pageInfo(data), detail: true })
-                  : log("셀 배경", `${who}${data.message}`, "warn", pageInfo(data))
-              );
-            } else if (data.event === "cellFillDone") {
-              cellFilled = data.extracted || 0;
-              if (data.error) {
-                add(log("셀 배경", data.error, "fail"));
-              } else if (!cellFilled && !data.kept) {
-                add(log("셀 배경", "셀 배경 그림 없음"));
-              } else if (cellFilled) {
-                add(log("셀 배경", `셀 배경 그림 ${cellFilled}개 → 일반 그림 개체로 꺼냄`, "success"));
-              }
-            } else if (data.event === "sizeDone") {
-              add(log("사이즈", `용량 줄임 ${data.adjusted}개 · 그대로 ${data.skipped}개`, "size"));
-            } else if (data.event === "complete") {
-              outputDir = data.outputDir || "";
-              outputPath = data.outputPath || "";
-              const fileName = outputPath.split(/[\\/]/).pop() || outputPath;
-              const extra: LogEntry[] = wrapped ? [log("배치", `투명 배경 그림 ${wrapped}개 → 글 뒤로`, "layout")] : [];
-              add(
-                ...extra,
-                // done의 totalSkipped에는 선택 정리가 일부러 두는 그림도 들어 있어, 실패는
-                // progress의 실패 줄로 센 skippedCount를 쓴다.
-                log(
-                  "완료",
-                  `${fileName} · 변환 ${result.converted}${skippedCount ? ` · 실패 ${skippedCount}` : ""}${
-                    cellFilled ? ` · 셀 배경 ${cellFilled}` : ""
-                  }${linked ? ` · 링크 ${linked}` : ""}`,
-                  "success"
-                )
-              );
-            } else if (data.event === "error") {
-              add(log("오류", data.error, "fail"));
+      await readNdjson(response, (data) => {
+        try {
+          const add = (...entries: LogEntry[]) => {
+            logs = [...logs, ...entries];
+            setState((prev) => ({ ...prev, convertedCount: converted, skippedCount, logs }));
+          };
+          if (data.event === "progress") {
+            // 성공 줄은 '자세히'에만 — 수백 줄이 되면 실패가 묻힌다. 실패는 늘 보인다.
+            if (data.success) {
+              converted++;
+              // nameExt: 이름의 확장자가 실제 내용(from)과 달랐던 그림. kept면 이름만 맞춤.
+              const text = data.nameExt
+                ? data.kept
+                  ? `${data.name}: 확장자만 ${data.nameExt} → ${data.to} (재압축 없음)`
+                  : `${data.name}: ${data.nameExt}(실제 ${data.from}) → ${data.to}`
+                : `${data.name}: ${data.from} → ${data.to}`;
+              add(log("변환", text, "success", { ...pageInfo(data), detail: true }));
+            } else {
+              skippedCount++;
+              add(log("실패", `${data.name}: ${data.message || "알 수 없는 오류"}`, "fail", pageInfo(data)));
             }
-          } catch {
-            // 잘못된 JSON 라인은 무시
+          } else if (data.event === "done") {
+            result = { converted: data.totalConverted, skipped: data.totalSkipped };
+          } else if (data.event === "size") {
+            add(log("사이즈", `${data.name ? `${data.name}: ` : ""}${data.message}`, "size", { ...pageInfo(data), detail: true }));
+          } else if (data.event === "rotate") {
+            // 바로 세운 그림은 '자세히'에, 그대로 둔 그림은 PDF 변환 전 직접 확인하도록 오류로.
+            add(
+              data.success
+                ? log("회전", `${data.name}: ${data.message}`, "rotate", { ...pageInfo(data), detail: true })
+                : log("회전 유지", `${data.name}: ${data.message}`, "fail", pageInfo(data))
+            );
+          } else if (data.event === "wrap") {
+            // 투명 배경 그림을 '글 앞으로' → '글 뒤로'(JPG의 흰 바탕이 글자를 가리지 않게).
+            wrapped++;
+            add(log("배치", `${data.name}: ${data.message}`, "layout", { ...pageInfo(data), detail: true }));
+          } else if (data.event === "rotateDone") {
+            if (data.fixed) add(log("회전", `회전된 그림 ${data.fixed}개 바로 세움`, "rotate"));
+          } else if (data.event === "approx") {
+            add(log("안내", `${data.fromPage}쪽부터 쪽 번호는 근사치 (~ 표시, 표가 여러 쪽에 걸침)`));
+          } else if (data.event === "unused") {
+            const names = (data.names as string[] | undefined) ?? [];
+            const more = data.count > names.length ? ` 외 ${data.count - names.length}개` : "";
+            add(
+              log("제외", `문서에서 쓰지 않는 그림 ${data.count}개는 건너뜀`),
+              log("제외", `${names.join(", ")}${more}`, "info", { detail: true })
+            );
+          } else if (data.event === "link") {
+            // 링크를 건 그림 하나: 원래 이름 → 폴더 안 파일 이름(쪽 순서, 실제 쪽 기준).
+            // 이 줄의 칩은 파일 이름과 같은 실제 쪽이다(인쇄 번호가 다르면 printedPage).
+            const where = typeof data.page === "number"
+              ? { chipTitle: `문서의 ${data.page}번째 쪽${data.printedPage ? ` · 인쇄 번호 ${data.printedPage}` : ""}` }
+              : {};
+            add(log("링크", `${data.from} → ${data.name}`, "success", { ...pageInfo(data), ...where, detail: true }));
+          } else if (data.event === "linkDone") {
+            linked = data.linked || 0;
+            const kept = (data.kept as string[] | undefined) ?? [];
+            if (data.error) {
+              add(log("링크", data.error, "fail"));
+            } else if (!linked) {
+              add(log("링크", "링크를 걸 그림 없음"));
+            } else {
+              add(log("링크", `그림 ${linked}개 → '${data.folder}' 폴더로 꺼내 링크 (문서와 함께 두세요)`, "success"));
+            }
+            if (kept.length) {
+              add(
+                log("링크", `링크를 걸 수 없는 형식 ${kept.length}개는 문서에 포함된 채로 둠`, "warn"),
+                log("링크", kept.join(", "), "info", { detail: true })
+              );
+            }
+          } else if (data.event === "cellFill") {
+            // 셀 배경 → 그림 개체로 꺼낸 셀은 '자세히'에, 그대로 둔 셀은 사유와 함께 주의 줄로.
+            const who = data.name ? `${data.name}: ` : "";
+            add(
+              data.success
+                ? log("셀 배경", `${who}${data.message}`, "success", { ...pageInfo(data), detail: true })
+                : log("셀 배경", `${who}${data.message}`, "warn", pageInfo(data))
+            );
+          } else if (data.event === "cellFillDone") {
+            cellFilled = data.extracted || 0;
+            if (data.error) {
+              add(log("셀 배경", data.error, "fail"));
+            } else if (!cellFilled && !data.kept) {
+              add(log("셀 배경", "셀 배경 그림 없음"));
+            } else if (cellFilled) {
+              add(log("셀 배경", `셀 배경 그림 ${cellFilled}개 → 일반 그림 개체로 꺼냄`, "success"));
+            }
+          } else if (data.event === "sizeDone") {
+            add(log("사이즈", `용량 줄임 ${data.adjusted}개 · 그대로 ${data.skipped}개`, "size"));
+          } else if (data.event === "complete") {
+            outputDir = data.outputDir || "";
+            outputPath = data.outputPath || "";
+            const fileName = outputPath.split(/[\\/]/).pop() || outputPath;
+            const extra: LogEntry[] = wrapped ? [log("배치", `투명 배경 그림 ${wrapped}개 → 글 뒤로`, "layout")] : [];
+            add(
+              ...extra,
+              // done의 totalSkipped에는 선택 정리가 일부러 두는 그림도 들어 있어, 실패는
+              // progress의 실패 줄로 센 skippedCount를 쓴다.
+              log(
+                "완료",
+                `${fileName} · 변환 ${result.converted}${skippedCount ? ` · 실패 ${skippedCount}` : ""}${
+                  cellFilled ? ` · 셀 배경 ${cellFilled}` : ""
+                }${linked ? ` · 링크 ${linked}` : ""}`,
+                "success"
+              )
+            );
+          } else if (data.event === "error") {
+            add(log("오류", data.error, "fail"));
           }
+        } catch {
+          // 한 줄 처리 실패는 무시(나머지 진행은 계속 보여 준다)
         }
-        if (done) break;
-      }
+      });
 
       setState((prev) => ({
         ...prev,
@@ -538,19 +523,6 @@ export default function HwpImageConverter() {
   };
 
   /* ── 폴더 열기 ── */
-
-  const openFolderPath = async (folderPath: string) => {
-    if (!folderPath) return;
-    try {
-      await fetch("/api/open-folder", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: folderPath }),
-      });
-    } catch (e) {
-      console.error(e);
-    }
-  };
 
   /* ── 초기화 ── */
 
@@ -857,7 +829,7 @@ export default function HwpImageConverter() {
           <div className="flex gap-2 mt-3 shrink-0">
             {state.status === "success" && state.outputDir && (
               <button
-                onClick={() => openFolderPath(state.outputDir)}
+                onClick={() => openFolder(state.outputDir)}
                 className="flex-1 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors no-drag"
               >
                 <FolderOpen className="w-[18px] h-[18px]" /> 폴더 열기

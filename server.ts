@@ -1,10 +1,7 @@
 import express from "express";
 import path from "path";
 import { fileURLToPath } from "url";
-import { execFile, spawn } from "child_process";
-import util from "util";
-
-const execFileAsync = util.promisify(execFile);
+import { spawn } from "child_process";
 import fs from "fs";
 import os from "os";
 import { tempDir, getGhostscriptPath, getImageWorkerPath } from "./api-modules/shared";
@@ -27,21 +24,57 @@ app.use(express.json({ limit: "10mb" }));
 // tempDir and the native-binary path helpers live in api-modules/shared.ts so every
 // utility module resolves them the same way.
 
+/**
+ * Ghostscript를 한 번 돌린다. -dQUIET 없이 돌려 stdout의 "Processing pages 1 through N." /
+ * "Page k" 줄로 실제 진행(쪽)을 알린다. 실패하면 stderr 끝부분을 담아 reject.
+ */
+function runGhostscript(gsPath: string, args: string[], onPage: (page: number, pages: number) => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(gsPath, args, { windowsHide: true });
+    let pages = 0;
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (chunk) => {
+      out += chunk.toString();
+      const lines = out.split(/\r?\n/);
+      out = lines.pop() ?? "";
+      for (const line of lines) {
+        const total = /^Processing pages \d+ through (\d+)\./.exec(line);
+        if (total) { pages = Number(total[1]); onPage(0, pages); continue; }
+        const page = /^Page (\d+)$/.exec(line);
+        if (page) onPage(Number(page[1]), pages);
+      }
+    });
+    child.stderr.on("data", (chunk) => { err = (err + chunk.toString()).slice(-2000); });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(err.trim().split(/\r?\n/).slice(-3).join(" ") || `종료 코드 ${code}`));
+    });
+  });
+}
+
 // REST API endpoint for iterative PDF auto-compression.
 // Body: { path, targetSize } — Ghostscript reads the original in place; the result is saved
 // beside it as 압축_<name>.pdf (attempts are kept in tempDir and removed at the end).
+// Streams NDJSON: { event: "progress", attempt, dpi, q, page, pages } per page, then
+// { event: "complete", fileName, outputDir, originalSize, compressedSize, logs } or { event: "error", error, logs }.
 app.post("/api/compress", async (req, res) => {
+  const inputPath = (req.body?.path || "").toString();
+  if (!inputPath || !fs.existsSync(inputPath)) {
+    return res.status(400).json({ error: "PDF 파일을 찾을 수 없습니다." });
+  }
+  res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+  res.setHeader("Transfer-Encoding", "chunked");
+  const send = (event: object) => res.write(JSON.stringify(event) + "\n");
+  const logs: string[] = [];
+
   try {
-    const inputPath = (req.body?.path || "").toString();
-    if (!inputPath || !fs.existsSync(inputPath)) {
-      return res.status(400).json({ error: "PDF 파일을 찾을 수 없습니다." });
-    }
 
     const originalSize = fs.statSync(inputPath).size;
     const targetMB = parseFloat((req.body.targetSize || "5").toString());
     const targetBytes = targetMB * 1024 * 1024;
 
-    const logs: string[] = [];
     const mb = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
     logs.push(`[시작] 원본 ${mb(originalSize)} → 목표 ${targetMB} MB 이하`);
 
@@ -91,7 +124,6 @@ app.post("/api/compress", async (req, res) => {
         "-sDEVICE=pdfwrite",
         "-dCompatibilityLevel=1.4",
         "-dNOPAUSE",
-        "-dQUIET",
         "-dBATCH",
         `-dColorImageResolution=${currentDpi}`,
         `-dGrayImageResolution=${currentDpi}`,
@@ -111,9 +143,12 @@ app.post("/api/compress", async (req, res) => {
       ];
 
       try {
-        await execFileAsync(gsPath, gsArgs, { maxBuffer: 1024 * 1024 * 100 });
+        const progress = { event: "progress", attempt, dpi: currentDpi, q: currentJpegQ };
+        send({ ...progress, page: 0, pages: 0 });
+        await runGhostscript(gsPath, gsArgs, (page, pages) => send({ ...progress, page, pages }));
       } catch (e: any) {
         console.error("Ghostscript execution failed:", e);
+        removeFile(outputPath); // 실패한 시도가 남긴 반쪽 파일
         removeFile(best?.file);
         removeFile(smallest?.file);
         throw new Error("Ghostscript 변환 중 오류가 발생했습니다: " + e.message);
@@ -212,8 +247,8 @@ app.post("/api/compress", async (req, res) => {
     }
     logs.push(`[완료] ${finalFileName} · ${mb(currentSize)}`);
 
-    res.json({
-      success: true,
+    send({
+      event: "complete",
       fileName: finalFileName,
       outputDir: path.dirname(finalSavedPath),
       originalSize,
@@ -222,11 +257,9 @@ app.post("/api/compress", async (req, res) => {
     });
   } catch (error: any) {
     console.error("PDF compression core failure:", error);
-    res.status(500).json({
-      success: false,
-      error: error.message || "PDF 압축 도중 오류가 발생했습니다.",
-    });
+    send({ event: "error", error: error.message || "PDF 압축 도중 오류가 발생했습니다.", logs });
   }
+  res.end();
 });
 
 // REST API for scanning dropped files/folders

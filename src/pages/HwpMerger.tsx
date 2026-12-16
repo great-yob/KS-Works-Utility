@@ -19,6 +19,7 @@ import {
 import ResetButton from "../components/ResetButton";
 import LogView, { log, CHIP_BASE, type LogEntry } from "../components/LogView";
 import { useReportBusy } from "../widget/useWidget";
+import { openFolder, readNdjson } from "../api";
 
 /* ─────────────── 타입 ─────────────── */
 
@@ -295,145 +296,127 @@ export default function HwpMerger() {
         const data = await response.json().catch(() => ({}));
         throw new Error(data.error || "합본을 시작하지 못했습니다.");
       }
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder("utf-8");
-      let buffer = ""; // NDJSON 한 줄이 청크 경계에서 잘려도 이어붙이도록 버퍼링
       let sawError = false;
 
-      while (true) {
-        const { done, value } = await reader.read();
-        buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
-        const parts = buffer.split("\n");
-        buffer = done ? "" : parts.pop() ?? "";
-
-        for (const line of parts) {
-          if (!line.trim()) continue;
-          let data: any;
-          try {
-            data = JSON.parse(line);
-          } catch {
-            continue;
-          }
-          const name = stem(data.name || "");
-          switch (data.event) {
-            case "output":
-              outputDir = data.outputDir || "";
-              break;
-            case "step":
-              setProgress({ done: data.done, total: data.total, label: data.label });
-              break;
-            case "engine":
-              addLogs(log("한글", `한글 ${data.name} 사용${data.major > 8 ? " (설치된 가장 높은 버전)" : ""}`));
-              break;
-            case "clean": {
-              // 정리 실패는 합치기를 막지 않는다(원본을 넣음) → 주의. 확인할 그림은 오류로.
-              if (data.ok) {
-                const bits = [`그림 ${data.converted}개`];
-                if (data.sized) bits.push(`사이즈 ${data.sized}`);
-                if (data.rotated) bits.push(`회전 ${data.rotated}`);
-                if (data.converted || data.rotated) {
-                  cleaned[data.index] = bits.join(" · ");
-                  addLogs(log("정리", `${name}: ${bits.join(" · ")}`, "success", { detail: true }));
-                }
-              } else if (!data.noImages) {
-                addLogs(log("정리 실패", `${name}: ${data.message} → 원본으로 합침`, "warn"));
-              }
-              for (const issue of (data.issues as string[]) || []) {
-                const m = /^(\d+)p (.*)$/.exec(issue);
-                addLogs(
-                  log("그림 확인", `${name} · ${m ? m[2] : issue}`, "fail", m ? { chip: `${m[1]}p`, chipTitle: "원본 문서의 쪽" } : {})
-                );
-              }
-              break;
+      await readNdjson(response, (data) => {
+      const name = stem(data.name || "");
+      switch (data.event) {
+        case "output":
+          outputDir = data.outputDir || "";
+          break;
+        case "step":
+          setProgress({ done: data.done, total: data.total, label: data.label });
+          break;
+        case "engine":
+          addLogs(log("한글", `한글 ${data.name} 사용${data.major > 8 ? " (설치된 가장 높은 버전)" : ""}`));
+          break;
+        case "clean": {
+          // 정리 실패는 합치기를 막지 않는다(원본을 넣음) → 주의. 확인할 그림은 오류로.
+          if (data.ok) {
+            const bits = [`그림 ${data.converted}개`];
+            if (data.sized) bits.push(`사이즈 ${data.sized}`);
+            if (data.rotated) bits.push(`회전 ${data.rotated}`);
+            if (data.converted || data.rotated) {
+              cleaned[data.index] = bits.join(" · ");
+              addLogs(log("정리", `${name}: ${bits.join(" · ")}`, "success", { detail: true }));
             }
-            case "check":
-              if (data.ok) {
-                patch(data.index, { pages: data.pages });
-                if (!data.cleaned) delete cleaned[data.index];
-              } else {
-                patch(data.index, { outcome: "skip", note: data.message });
-                addLogs(log("제외", `${name}: ${data.message}`, "fail"));
-              }
-              break;
-            case "warn":
-              addLogs(log("주의", `${name}: ${data.message}`, "warn"));
-              break;
-            case "file":
-              if (data.ok) {
-                patch(data.index, {
-                  outcome: "ok",
-                  range: [data.start, data.end],
-                  mismatch: data.mismatch,
-                  pages: data.expected,
-                });
-                const chip = pageChip(data.start, data.end);
-                const extra = cleaned[data.index] ? ` · 정리 ${cleaned[data.index]}` : "";
-                addLogs(
-                  data.mismatch
-                    ? log("쪽 수 다름", `${name}: 원본 ${data.expected}쪽 → 합본 ${data.pages}쪽, 확인 필요`, "fail", {
-                        chip,
-                      })
-                    : log("합침", `${name} · ${data.pages}쪽${extra}`, "success", { chip })
-                );
-              } else {
-                patch(data.index, { outcome: "fail", note: data.message });
-                addLogs(log("실패", `${name}: ${data.message}`, "fail"));
-              }
-              break;
-            case "hang": {
-              const where = STEP_LABEL[data.step] || "작업";
-              if (typeof data.index === "number") {
-                patch(data.index, { outcome: "hang", checked: false, note: "한글 응답 없음" });
-              }
-              addLogs(
-                log(
-                  "응답 없음",
-                  data.name
-                    ? `${name}: ${where} 중 한글이 ${data.seconds}초 넘게 멈춤 → 중단 (이 문서는 체크 해제됨)`
-                    : `${where} 중 한글이 ${data.seconds}초 넘게 멈춤 → 중단`,
-                  "fail"
-                )
-              );
-              sawError = true;
-              break;
-            }
-            case "saved":
-              setOutput((prev) => ({ ...prev, path: data.outputPath }));
-              saved = { name: baseName(data.outputPath), size: data.size };
-              break;
-            case "done":
-              setSummary({
-                merged: data.merged,
-                failed: data.failed,
-                mismatches: data.mismatches,
-                pages: data.pages,
-              });
-              addLogs(
-                log(
-                  "완료",
-                  `${saved.name} · 문서 ${data.merged}개 · ${data.pages}쪽 · ${formatBytes(saved.size)}`,
-                  "success"
-                )
-              );
-              break;
-            case "error":
-              sawError = true;
-              addLogs(log("오류", data.error, "fail"));
-              break;
-            case "complete":
-              outputDir = data.outputDir || outputDir;
-              if (data.cancelled) {
-                addLogs(log("취소", "합본 중단 — 만들던 합본은 지움", "warn"));
-                finalStatus = "ready";
-              } else if (!data.outputPath) {
-                finalStatus = "error";
-                if (!sawError) addLogs(log("오류", "합본을 만들지 못함", "fail"));
-              }
-              break;
+          } else if (!data.noImages) {
+            addLogs(log("정리 실패", `${name}: ${data.message} → 원본으로 합침`, "warn"));
           }
+          for (const issue of (data.issues as string[]) || []) {
+            const m = /^(\d+)p (.*)$/.exec(issue);
+            addLogs(
+              log("그림 확인", `${name} · ${m ? m[2] : issue}`, "fail", m ? { chip: `${m[1]}p`, chipTitle: "원본 문서의 쪽" } : {})
+            );
+          }
+          break;
         }
-        if (done) break;
+        case "check":
+          if (data.ok) {
+            patch(data.index, { pages: data.pages });
+            if (!data.cleaned) delete cleaned[data.index];
+          } else {
+            patch(data.index, { outcome: "skip", note: data.message });
+            addLogs(log("제외", `${name}: ${data.message}`, "fail"));
+          }
+          break;
+        case "warn":
+          addLogs(log("주의", `${name}: ${data.message}`, "warn"));
+          break;
+        case "file":
+          if (data.ok) {
+            patch(data.index, {
+              outcome: "ok",
+              range: [data.start, data.end],
+              mismatch: data.mismatch,
+              pages: data.expected,
+            });
+            const chip = pageChip(data.start, data.end);
+            const extra = cleaned[data.index] ? ` · 정리 ${cleaned[data.index]}` : "";
+            addLogs(
+              data.mismatch
+                ? log("쪽 수 다름", `${name}: 원본 ${data.expected}쪽 → 합본 ${data.pages}쪽, 확인 필요`, "fail", {
+                    chip,
+                  })
+                : log("합침", `${name} · ${data.pages}쪽${extra}`, "success", { chip })
+            );
+          } else {
+            patch(data.index, { outcome: "fail", note: data.message });
+            addLogs(log("실패", `${name}: ${data.message}`, "fail"));
+          }
+          break;
+        case "hang": {
+          const where = STEP_LABEL[data.step] || "작업";
+          if (typeof data.index === "number") {
+            patch(data.index, { outcome: "hang", checked: false, note: "한글 응답 없음" });
+          }
+          addLogs(
+            log(
+              "응답 없음",
+              data.name
+                ? `${name}: ${where} 중 한글이 ${data.seconds}초 넘게 멈춤 → 중단 (이 문서는 체크 해제됨)`
+                : `${where} 중 한글이 ${data.seconds}초 넘게 멈춤 → 중단`,
+              "fail"
+            )
+          );
+          sawError = true;
+          break;
+        }
+        case "saved":
+          setOutput((prev) => ({ ...prev, path: data.outputPath }));
+          saved = { name: baseName(data.outputPath), size: data.size };
+          break;
+        case "done":
+          setSummary({
+            merged: data.merged,
+            failed: data.failed,
+            mismatches: data.mismatches,
+            pages: data.pages,
+          });
+          addLogs(
+            log(
+              "완료",
+              `${saved.name} · 문서 ${data.merged}개 · ${data.pages}쪽 · ${formatBytes(saved.size)}`,
+              "success"
+            )
+          );
+          break;
+        case "error":
+          sawError = true;
+          addLogs(log("오류", data.error, "fail"));
+          break;
+        case "complete":
+          outputDir = data.outputDir || outputDir;
+          if (data.cancelled) {
+            addLogs(log("취소", "합본 중단 — 만들던 합본은 지움", "warn"));
+            finalStatus = "ready";
+          } else if (!data.outputPath) {
+            finalStatus = "error";
+            if (!sawError) addLogs(log("오류", "합본을 만들지 못함", "fail"));
+          }
+          break;
       }
+      });
     } catch (e: any) {
       finalStatus = "error";
       addLogs(log("오류", e.message || "통신 오류로 중단됨", "fail"));
@@ -446,19 +429,6 @@ export default function HwpMerger() {
   const cancelMerge = async () => {
     try {
       await fetch("/api/hwp-merge/cancel", { method: "POST" });
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const openFolderPath = async (folderPath: string) => {
-    if (!folderPath) return;
-    try {
-      await fetch("/api/open-folder", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: folderPath }),
-      });
     } catch (e) {
       console.error(e);
     }
@@ -902,7 +872,7 @@ export default function HwpMerger() {
           <div className="flex gap-2 mt-3 shrink-0">
             {status === "done" && output.dir && (
               <button
-                onClick={() => openFolderPath(output.dir)}
+                onClick={() => openFolder(output.dir)}
                 className="flex-1 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors no-drag"
               >
                 <FolderOpen className="w-[18px] h-[18px]" /> 폴더 열기

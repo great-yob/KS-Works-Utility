@@ -3,6 +3,7 @@ import { UploadCloud, Settings, Sliders, Terminal, AlertCircle, CheckCircle, Fol
 import ResetButton from "../components/ResetButton";
 import LogView, { log, type LogEntry } from "../components/LogView";
 import { useReportBusy } from "../widget/useWidget";
+import { openFolder, readNdjson } from "../api";
 
 type ScannedFile = { path: string; name: string; ext: string; size: number };
 
@@ -147,60 +148,27 @@ export default function ImageConverter() {
         })
       });
 
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error("No reader from response");
-      const decoder = new TextDecoder("utf-8");
-
       let success = 0;
       let fail = 0;
       const total = fileState.files.length;
       let logs: LogEntry[] = [log("시작", `파일 ${total}개 → JPG (${dpi} DPI)`)];
       setFileState(prev => ({ ...prev, logs }));
 
-      let buffer = ""; // NDJSON 한 줄이 청크 경계에서 잘려도 이어붙이도록 버퍼링
-      while (true) {
-        const { done, value } = await reader.read();
-        buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
-        const parts = buffer.split("\n");
-        buffer = done ? "" : parts.pop() ?? "";
-        const lines = parts.filter(l => l.trim());
-
-        for (const line of lines) {
-          try {
-            const data = JSON.parse(line);
-            if (data.event === "progress") {
-              if (data.success) success++; else fail++;
-              const nm = baseName(data.output || data.input || data.name || data.file || "") || `파일 ${success + fail}`;
-              // 성공 줄은 '자세히'에만 — 실패는 늘 보인다.
-              logs = [...logs, data.success
-                ? log("변환", nm, "success", { detail: true })
-                : log("실패", `${nm}${data.error ? `: ${data.error}` : ""}`, "fail")];
-              setFileState(prev => ({ ...prev, successCount: success, failCount: fail, outputDir, logs }));
-            }
-          } catch (e) {
-            // 잘못된 JSON 라인은 무시
-          }
-        }
-        if (done) break;
-      }
+      await readNdjson(response, (data) => {
+        if (data.event !== "progress") return;
+        if (data.success) success++; else fail++;
+        const nm = baseName(data.output || data.input || data.name || data.file || "") || `파일 ${success + fail}`;
+        // 성공 줄은 '자세히'에만 — 실패는 늘 보인다.
+        logs = [...logs, data.success
+          ? log("변환", nm, "success", { detail: true })
+          : log("실패", `${nm}${data.error ? `: ${data.error}` : ""}`, "fail")];
+        setFileState(prev => ({ ...prev, successCount: success, failCount: fail, outputDir, logs }));
+      });
 
       logs = [...logs, log("완료", `성공 ${success}${fail ? ` · 실패 ${fail}` : ""} → ${baseName(outputDir)} 폴더`, "success")];
       setFileState(prev => ({ ...prev, status: "success", outputDir, successCount: success, failCount: fail, logs }));
     } catch (err: any) {
       setFileState(prev => ({ ...prev, status: "error", errorMessage: "일괄 변환 통신 중 오류가 발생했습니다." }));
-    }
-  };
-
-  const openFolderPath = async (folderPath: string) => {
-    if (!folderPath) return;
-    try {
-      await fetch("/api/open-folder", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: folderPath }),
-      });
-    } catch (e) {
-      console.error(e);
     }
   };
 
@@ -425,7 +393,7 @@ export default function ImageConverter() {
           <div className="flex gap-2 mt-3 shrink-0">
             {fileState.status === "success" && fileState.outputDir && (
               <button
-                onClick={() => openFolderPath(fileState.outputDir)}
+                onClick={() => openFolder(fileState.outputDir)}
                 className="flex-1 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors no-drag"
               >
                 <FolderOpen className="w-[18px] h-[18px]" /> 폴더 열기

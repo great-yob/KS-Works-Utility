@@ -4,6 +4,7 @@ import { ActiveFileState, TargetOption } from "../types";
 import ResetButton from "../components/ResetButton";
 import LogView, { fromText, type LogTone } from "../components/LogView";
 import { useReportBusy } from "../widget/useWidget";
+import { openFolder, readNdjson } from "../api";
 
 /** 서버가 "[태그] 내용"으로 주는 압축 로그의 색. */
 const pdfTone = (tag: string): LogTone =>
@@ -28,7 +29,8 @@ export default function PdfCompressor() {
     status: "idle",
   });
 
-  const [progress, setProgress] = useState<number>(0);
+  // 서버가 Ghostscript 출력으로 알려 주는 실제 진행: 몇 번째 시도(설정)의 몇 쪽째인지.
+  const [progress, setProgress] = useState<{ attempt: number; dpi: number; q: number; page: number; pages: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const getSelectedTargetSizeMB = (): number => {
@@ -39,34 +41,6 @@ export default function PdfCompressor() {
     const option = TARGET_OPTIONS.find((o) => o.id === targetSizeId);
     return option ? option.value : 5;
   };
-
-  React.useEffect(() => {
-    if (fileState.status !== "compressing") {
-      setProgress(0);
-      return;
-    }
-
-    setProgress(0);
-    let timer: NodeJS.Timeout;
-
-    const updateProgress = () => {
-      setProgress((prev) => {
-        if (prev < 30) {
-          return prev + Math.floor(Math.random() * 4) + 2;
-        } else if (prev < 70) {
-          return prev + Math.floor(Math.random() * 2) + 1;
-        } else if (prev < 95) {
-          return prev + (Math.random() > 0.65 ? 1 : 0);
-        }
-        return prev;
-      });
-      const nextDelay = Math.floor(Math.random() * 150) + 100;
-      timer = setTimeout(updateProgress, nextDelay);
-    };
-
-    timer = setTimeout(updateProgress, 120);
-    return () => clearTimeout(timer);
-  }, [fileState.status]);
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -116,7 +90,8 @@ export default function PdfCompressor() {
     const file = fileState.file;
     if (!file) return;
 
-    setFileState((prev) => ({ ...prev, status: "compressing" }));
+    setProgress(null);
+    setFileState((prev) => ({ ...prev, status: "compressing", result: undefined, logs: undefined }));
 
     const targetMB = getSelectedTargetSizeMB();
     // 원본을 그 자리에서 읽는다(파일을 서버로 올리지 않음) — 경로는 Electron에서만 얻는다.
@@ -130,39 +105,32 @@ export default function PdfCompressor() {
         body: JSON.stringify({ path: originalPath, targetSize: targetMB }),
       });
 
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || "압축 중 알 수 없는 오류 발생");
+      if (!response.ok || !response.body) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || "압축을 시작하지 못했습니다.");
       }
 
-      const result = await response.json();
-      if (result.success) {
-        setProgress(100);
-        await new Promise((resolve) => setTimeout(resolve, 600));
-        setSavedFolder(result.outputDir || "");
-        setFileState((prev) => ({ ...prev, status: "success", result: result }));
-      } else {
-        throw new Error(result.error || "압축을 수행할 수 없습니다.");
+      let result: any = null;
+      let failure: { error: string; logs: string[] } | null = null;
+      await readNdjson(response, (data) => {
+        if (data.event === "progress") setProgress({ attempt: data.attempt, dpi: data.dpi, q: data.q, page: data.page, pages: data.pages });
+        else if (data.event === "complete") result = data;
+        else if (data.event === "error") failure = { error: data.error, logs: data.logs || [] };
+      });
+      if (failure) {
+        const f: { error: string; logs: string[] } = failure;
+        setFileState((prev) => ({ ...prev, status: "error", errorMessage: f.error, logs: f.logs }));
+        return;
       }
+      if (!result) throw new Error("압축 결과를 받지 못했습니다.");
+      setSavedFolder(result.outputDir || "");
+      setFileState((prev) => ({ ...prev, status: "success", result: { success: true, ...result } }));
     } catch (err: any) {
       setFileState((prev) => ({
         ...prev,
         status: "error",
         errorMessage: err.message || "서버 통신 중 에러가 발생했습니다.",
       }));
-    }
-  };
-
-  const openFolderPath = async (folderPath: string) => {
-    if (!folderPath) return;
-    try {
-      await fetch("/api/open-folder", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: folderPath }),
-      });
-    } catch (e) {
-      console.error(e);
     }
   };
 
@@ -179,11 +147,11 @@ export default function PdfCompressor() {
   };
 
   const resetResult = () => {
-    setProgress(0);
+    setProgress(null);
     setSavedFolder("");
     setFileState((prev) =>
       prev.file
-        ? { ...prev, status: "selected", result: undefined, errorMessage: undefined }
+        ? { ...prev, status: "selected", result: undefined, errorMessage: undefined, logs: undefined }
         : { file: null as any, name: "", size: 0, status: "idle" }
     );
   };
@@ -200,6 +168,7 @@ export default function PdfCompressor() {
   useReportBusy(busy); // 독의 작업 중 점
   const R = 34;
   const C = 2 * Math.PI * R;
+  const pct = progress && progress.pages ? Math.round((progress.page / progress.pages) * 100) : 0;
 
   return (
     <div className="grid grid-cols-[3fr_7fr] gap-4 flex-1 min-h-0 relative z-10">
@@ -321,11 +290,18 @@ export default function PdfCompressor() {
                 <div className="relative w-20 h-20">
                   <svg className="w-full h-full transform -rotate-90">
                     <circle cx="40" cy="40" r={R} className="stroke-ink/10" strokeWidth="6" fill="transparent" />
-                    <circle cx="40" cy="40" r={R} className="stroke-amber-400" strokeWidth="6" fill="transparent" strokeDasharray={C} strokeDashoffset={C * (1 - progress / 100)} strokeLinecap="round" />
+                    <circle cx="40" cy="40" r={R} className="stroke-amber-400" strokeWidth="6" fill="transparent" strokeDasharray={C} strokeDashoffset={C * (1 - pct / 100)} strokeLinecap="round" />
                   </svg>
-                  <div className="absolute inset-0 flex items-center justify-center font-bold text-lg">{progress}%</div>
+                  <div className="absolute inset-0 flex items-center justify-center font-bold text-lg">{pct}%</div>
                 </div>
-                <p className="text-amber-400 text-base font-semibold animate-pulse">최적화 엔진 실행 중…</p>
+                <div>
+                  <p className="text-amber-400 text-base font-semibold">
+                    {progress ? `시도 ${progress.attempt} · ${progress.dpi} DPI · JPEG ${progress.q}` : "준비 중…"}
+                  </p>
+                  {progress && progress.pages > 0 && (
+                    <p className="text-slate-400 text-sm mt-0.5">{progress.page} / {progress.pages}쪽</p>
+                  )}
+                </div>
               </div>
             )}
             {fileState.status === "success" && fileState.result && (
@@ -350,7 +326,7 @@ export default function PdfCompressor() {
 
           {/* log window */}
           <LogView
-            entries={(fileState.result?.logs || []).map((l: string) => fromText(l, pdfTone))}
+            entries={(fileState.result?.logs || fileState.logs || []).map((l: string) => fromText(l, pdfTone))}
             accent="blue"
           />
 
@@ -358,7 +334,7 @@ export default function PdfCompressor() {
           <div className="flex gap-2 mt-3 shrink-0">
             {fileState.status === "success" && savedFolder && (
               <button
-                onClick={() => openFolderPath(savedFolder)}
+                onClick={() => openFolder(savedFolder)}
                 className="flex-1 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors no-drag"
               >
                 <FolderOpen className="w-[18px] h-[18px]" /> 폴더 열기
