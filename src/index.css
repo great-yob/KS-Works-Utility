@@ -190,6 +190,21 @@ html, body {
   background: var(--scroll-thumb-hover, rgba(255, 255, 255, 0.25));
 }
 
+/* 잴 수 없는 단계의 진행 막대 — 줄무늬가 왼쪽에서 오른쪽으로 흐른다(멈춘 것처럼 보이지 않게).
+   부모는 relative + overflow-hidden, 색은 bg-* 클래스로. */
+@keyframes ks-indeterminate {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(260%); }
+}
+.progress-indeterminate {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 38%;
+  animation: ks-indeterminate 1.4s ease-in-out infinite;
+}
+
 .draggable {
   -webkit-app-region: drag;
 }

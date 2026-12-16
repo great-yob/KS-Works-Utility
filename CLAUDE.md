@@ -11,7 +11,7 @@ This file holds only what every session needs. Everything module-specific — AP
 | **삽입그림 정리** (HWP Image Cleaner; older text says 삽입그림 정리기) | `src/pages/HwpImageConverter.tsx` · `api-modules/hwpImage.ts` · `hwp_worker.py` | [hwp-image](docs/modules/hwp-image.md) → as needed [hwp-rotation](docs/modules/hwp-rotation.md) · [hwp-link](docs/modules/hwp-link.md) (링크 걸기) · [hwp-cellfill](docs/modules/hwp-cellfill.md) (셀 배경그림) · [hwp-pages](docs/modules/hwp-pages.md) (page chips) |
 | **한글 합본** (HWP Merger; 한글 합본기) | `src/pages/HwpMerger.tsx` · `api-modules/hwpMerge.ts` · `hwp_merge.py` | [hwp-merge](docs/modules/hwp-merge.md) |
 | **표지 제작** (Cover Maker) | `src/pages/CoverMaker.tsx` · `api-modules/cover.ts` · `hwp_cover.py` · `resources/cover/` | [cover](docs/modules/cover.md) |
-| **PDF 변환** (HWP → PDF) | `src/pages/HwpToPdf.tsx` · `api-modules/hwpPdf.ts` · `hwp_topdf.py` · `ps_stitch.py` | [hwp-pdf](docs/modules/hwp-pdf.md) · [ps-stitch](docs/modules/ps-stitch.md) (한글 2010 torn pictures) |
+| **PDF 변환** (HWP → PDF) | `src/pages/HwpToPdf.tsx` · `api-modules/hwpPdf.ts` · `hwp_topdf.py` · `ps_stitch.py` | [hwp-pdf](docs/modules/hwp-pdf.md) · [ps-stitch](docs/modules/ps-stitch.md) (torn pictures, gradient seams, transparency, shadows/soft edges) |
 | **PDF 압축** (PDF Compressor; PDF 압축기) | `src/pages/PdfCompressor.tsx` · `/api/compress` in `server.ts` | [pdf-compress](docs/modules/pdf-compress.md) |
 | **이미지 변환** (Image Converter; 이미지 변환기) | `src/pages/ImageConverter.tsx` · `/api/image/*` in `server.ts` · `worker.py` | [image-convert](docs/modules/image-convert.md) · [metafile](docs/modules/metafile.md) |
 
@@ -23,7 +23,7 @@ KS-Works-Utility (shown to users as **KS-Utility** — window title, `build.prod
 - **삽입그림 정리** — converts every picture *inside* a HWP/HWPX to JPG in place (fixes 한글 layout breakage from WMF/EMF/PNG-heavy documents), optional 사이즈 조정, straightens rotated pictures, 추가 기능 링크 걸기 / 셀 배경그림 꺼내기. No 한글 needed (uses it only for exact page numbers when installed).
 - **한글 합본** — merges HWP/HWPX documents through 한글's own 끼워 넣기 (COM; needs 한글), keeping each document's layout; 합본 (각 파일 홀수 시작 switch) or 합본 + 간지; optional picture cleaning first. Rewritten from a colleague's `KS-Merge`.
 - **표지 제작** — from the owner's `KS-AutoCover`: spine (책등) width from pages · paper · weight · 양면/단면 → `- 표지.hwp` from a per-size template (no 한글) as a clipboard cut; or with an attached 원고, its first page on the front (needs 한글).
-- **PDF 변환** — also from KS-AutoCover: prints through the **Adobe PDF** printer with a hidden 한글 of the chosen version (2010 default · 2007 · 2022), TrueType 자동/윤곽선; merges pictures 한글 2010 tore into strips. Needs Acrobat.
+- **PDF 변환** — also from KS-AutoCover: prints through the **Adobe PDF** printer with a hidden 한글 of the chosen version (2010 default · 2007 · 2022), TrueType 자동/윤곽선; merges pictures 한글 tore into strips (also shadow/soft-edge pictures sent row by row), removes gradient band seams and turns transparent fills (checkerboards, gradients that hid what is under them) into real transparency (every version). Needs Acrobat.
 - **PDF 압축** — re-encodes a PDF with Ghostscript iteratively to hit a target size.
 - **이미지 변환** — batch-converts images (incl. WMF/EMF via Windows GDI/GDI+) to JPG.
 

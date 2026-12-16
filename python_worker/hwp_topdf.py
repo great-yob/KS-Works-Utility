@@ -12,8 +12,10 @@ KS-AutoCover의 topdf.py(완성 표지 → PDF, 2026-11-30 ~ 12-02 한글 2010 +
      설정이 가리키는 .joboptions(경성인쇄용 등)로 PDF를 만듭니다(_Distiller — 다음 문서를 인쇄하는 동안
      함께). v1.4.1까지는 Adobe PDF 포트로 인쇄하고 PDF 경로를 PrinterJobControl 레지스트리에 넣었는데,
      그사이 사용자가 직접 한 Adobe PDF 인쇄가 그 경로를 가져가는 일이 실제로 있었다(_Distiller 참고).
-  3-1. 한글 2010이면 1차 PDF에서 **찢어진 그림**(2010이 큰 그림을 약 3 MiB씩 띠로 나눠 보내고, Distiller가
-     그 띠를 다시 붙이지 못한 것)만 PS에서 한 장으로 합쳐 다시 변환합니다(ps_stitch, _Distiller._stitch).
+  3-1. 1차 PDF에서 **찢어진 그림**(한글이 큰 그림을 약 3 MiB씩 띠로 나눠 보내고, Distiller가 그 띠를 다시
+     붙이지 못한 것)만 PS에서 한 장으로 합치고, **그러데이션 띠**(256개 사각형 — 뷰어에서 띠 사이에 줄이 보임)를
+     그림 한 장으로 바꿔 다시 변환합니다(ps_stitch, _Distiller._stitch). 세 버전 모두 같은 3 MiB 규칙으로
+     나눠 보내므로(2026-12-16 실측 — 다른 것은 어떤 그림을 나누는가뿐) 모든 버전에서 합니다.
      찢어지지 않은 그림은 건드리지 않고, 합친 PDF가 확인을 통과하지 못하면 1차 PDF를 그대로 씁니다.
   4. 같은 이름 PDF는 덮어쓰지 않고 `이름 (1).pdf`, `이름 (2).pdf` …
   진행: 문서를 열면 쪽 수(pages), 인쇄하는 동안 대기열로 보낸 쪽 수(printing), 인쇄가 끝나면 printed.
@@ -72,8 +74,9 @@ RETRIES = 1                             # Distiller가 PDF를 못 만든 문서�
 # 고를 수 있는 한글 (id → 실행 파일 주 버전). 순서 = 화면 순서.
 VERSIONS = (("2010", 8), ("2007", 7), ("2022", 12))
 
-# 그림 조각 합치기(ps_stitch) — 큰 그림을 띠로 나눠 인쇄하는 것은 2010뿐(2007·2022는 한 번에 보냄, 실측)
-STITCH_MAJOR = 8
+# 그림 조각 합치기(ps_stitch)는 모든 버전에서 한다. 2010은 큰 그림 모두, 2007은 색 적은 그림(팔레트·CMYK·
+# 그림 효과 회색조), 2022도 큰 그림 상당수를 같은 3 MiB 띠로 나눠 보내 PDF에서 찢어졌다(2026-12-16 실측 —
+# 2010만 확인하던 v1.5.1까지는 2007·2022 결과가 찢어진 채 나갔다). 1차 PDF에 의심되는 쪽이 없으면 PS는 읽지 않는다.
 STITCH_SUFFIX = "-stitch"               # 작업 폴더의 합친 PS·PDF 이름 꼬리
 
 # 멈춤 = STALL_TIMEOUT 동안 진척이 전혀 없음(파일당 제한 시간이 아님 — 그림 많은 문서는 몇 분씩 인쇄한다).
@@ -390,6 +393,47 @@ def pdf_settings():
     finally:
         win32print.ClosePrinter(h)
     return None
+
+
+_NO_ALPHA = re.compile(rb"/(PDFX1a|PDFX3|PDFA1)")
+
+
+def transparency_settings(settings, folder: str):
+    """투명(ps_stitch._dithers)을 넣은 PS를 변환할 .joboptions → (경로, "") 또는 (None, 못 쓰는 이유).
+    Distiller는 AllowTransparency가 true일 때만 투명 pdfmark를 받고(false면 작업을 멈춤), PS 안의
+    setdistillerparams로는 켜지지 않는다(2026-12-16 실측 — 쪽 중간·파일 맨 앞 모두 거부). 그래서 그 값만 true로
+    바꾼 사본을 작업 폴더에 둔다 — 나머지(호환성 1.4, 압축, 색 …)는 사용자 설정 그대로. 투명을 허용하지 않는
+    규격(호환성 1.3 이하, PDF/X-1a·X-3, PDF/A-1)이면 바꾸지 않는다(무늬 그대로). X-4는 이미 true."""
+    if not settings:
+        return None, "PDF 설정(.joboptions)을 찾지 못해 투명도를 넣을 수 없음"
+    try:
+        with open(settings, "rb") as f:
+            data = f.read()
+    except OSError as e:
+        return None, f"PDF 설정을 읽지 못함 — {e}"
+    m = re.search(rb"/CompatibilityLevel\s+([\d.]+)", data)
+    try:
+        level = float(m.group(1)) if m else 0.0
+    except ValueError:
+        level = 0.0
+    cc = re.search(rb"/CheckCompliance\s*\[([^\]]*)\]", data)
+    name = os.path.splitext(os.path.basename(settings))[0]
+    if level < 1.4 or (cc and _NO_ALPHA.search(cc.group(1))) or re.search(rb"/PDFX(1a|3)Check\s+true", data):
+        return None, f"PDF 설정({name})이 투명을 허용하지 않음"
+    if re.search(rb"/AllowTransparency\s+true", data):
+        return settings, ""
+    new, n = re.subn(rb"/AllowTransparency\s+false", b"/AllowTransparency true", data, count=1)
+    if not n:
+        new, n = re.subn(rb"<<", b"<<\r\n  /AllowTransparency true", data, count=1)
+    if not n:
+        return None, f"PDF 설정({name})을 바꿀 수 없음"
+    path = os.path.join(folder, "alpha-" + os.path.basename(settings))
+    try:
+        with open(path, "wb") as f:
+            f.write(new)
+    except OSError as e:
+        return None, f"PDF 설정 사본을 만들지 못함 — {e}"
+    return path, ""
 
 
 # ─────────────────────────────────────────
@@ -790,7 +834,7 @@ class _Distiller(threading.Thread):
                 if not ok and not error:
                     error = distiller_error(os.path.splitext(pdf)[0] + ".log") or "Acrobat Distiller가 PDF를 만들지 못했습니다"
                 out, wrong = None, ""
-                if ok and b.engine.get("major") == STITCH_MAJOR:
+                if ok:
                     pdf = self._stitch(dist, r, pdf)
                 if ok:
                     # 판형 확인 — 드라이버가 다른 용지로 바꾼 PDF를 성공으로 넘기지 않는다(paper_plan).
@@ -815,7 +859,7 @@ class _Distiller(threading.Thread):
     STITCH_TRIES = 3                    # 확인에 실패한 그림을 빼고 다시 합치는 횟수(첫 시도 포함)
 
     def _stitch(self, dist, r, pdf: str) -> str:
-        """한글 2010이 띠로 나눠 PDF에서 찢어진 그림만 PS에서 한 장으로 합쳐 다시 변환한다(ps_stitch).
+        """한글이 띠로 나눠 보내 PDF에서 찢어진 그림만 PS에서 한 장으로 합쳐 다시 변환한다(ps_stitch).
         찢어진 그림이 없으면 아무것도 하지 않는다. 실패는 그림 단위로 건너뛴다(2026-12-14 — 예전엔 한 장이
         확인에 실패하면 그 문서의 합친 그림 전체를 버렸다: 194쪽 문서에서 멀쩡한 18장까지):
           * 합치다 오류가 난 그림 → 그 그림만 빼고 계속.
@@ -840,24 +884,41 @@ class _Distiller(threading.Thread):
             emit("stitching", index=r.index, step=what, done=done, total=total)
 
         skipped = {}                                # key → (쪽 0부터, 이유) — 찢어진 채로 둔 그림
+        alpha_keys = set()                          # 투명 무늬(ps_stitch._dithers)의 key — 그림과 따로 알린다
         merged, result, fatal, jpeg = [], pdf, "", True
         try:
             import ps_stitch
+            if b.alpha is None:                     # 투명을 넣을 PDF 설정 — 묶음에 한 번
+                b.alpha = transparency_settings(b.settings, b.work_dir)
+            alpha_opts, alpha_off = b.alpha
+            try:                                    # 투명 그러데이션의 투명도는 PS에 없다 — 문서에서
+                veils = ps_stitch.doc_gradients(r.src)
+            except Exception:
+                veils = []
             tries = 0
             while tries < self.STITCH_TRIES:
                 tries += 1
                 failed = []
                 merged = ps_stitch.stitch(r.ps, pdf, out_ps, beat, step, jpeg=jpeg,
-                                          skip=set(skipped), failed=failed)
+                                          skip=set(skipped), failed=failed, alpha=alpha_off, veils=veils)
                 for f in failed:
                     skipped[f["key"]] = (f["page"], f["reason"])
+                    if f.get("alpha"):
+                        alpha_keys.add(f["key"])
+                alpha_keys.update(t["key"] for t in merged if t.get("alpha"))
                 if not merged:
                     break                           # 합칠 것이 없음(처음부터 없거나 모두 건너뜀)
                 beat()
                 step("distill")
                 _remove(out_pdf)
-                if not (dist.FileToPDF(out_ps, out_pdf, b.settings or "") == 1 and pdf_finished(out_pdf)):
+                with_alpha = any(t.get("alpha") for t in merged)
+                opts = alpha_opts if with_alpha else (b.settings or "")
+                if not (dist.FileToPDF(out_ps, out_pdf, opts) == 1 and pdf_finished(out_pdf)):
                     why = distiller_error(base + STITCH_SUFFIX + ".log") or "Acrobat Distiller가 PDF를 만들지 못했습니다"
+                    if with_alpha:                  # 투명이 원인일 수도 — 투명 없이 한 번 더(무늬는 그대로)
+                        alpha_off = f"Distiller가 투명도를 받지 않음 ({why.strip('%[] ')})"
+                        tries -= 1
+                        continue
                     if jpeg:                        # JPEG 설정 바꾸기가 원인일 수도 — 없이 한 번 더
                         jpeg = False
                         continue
@@ -884,16 +945,26 @@ class _Distiller(threading.Thread):
             merged = []
         if not merged and not skipped and not fatal:
             return pdf                              # 찢어진 그림 없음
-        groups, pieces = len(merged), sum(t["pieces"] for t in merged)
-        reasons = []
-        for _, why in skipped.values():
-            if why and why not in reasons:
-                reasons.append(why)
-        emit("stitch", index=r.index, ok=bool(merged) and not fatal, groups=groups, pieces=pieces,
-             pages=sorted({t["page"] + 1 for t in merged}),
+        grads = sum(1 for t in merged if t.get("grad"))      # 그러데이션 띠를 그림 한 장으로 바꾼 것
+        alphas = sum(1 for t in merged if t.get("alpha"))    # 바둑판 무늬를 진짜 투명으로 바꾼 것
+        groups, pieces = len(merged) - grads - alphas, sum(t["pieces"] for t in merged)
+        torn = {k: v for k, v in skipped.items() if k not in alpha_keys}
+        flat = {k: v for k, v in skipped.items() if k in alpha_keys}
+
+        def why(left):
+            reasons = []
+            for _, w in left.values():
+                if w and w not in reasons:
+                    reasons.append(w)
+            return fatal or "; ".join(reasons[:3])
+
+        emit("stitch", index=r.index, ok=bool(merged) and not fatal, groups=groups, grads=grads, alphas=alphas,
+             pieces=pieces, pages=sorted({t["page"] + 1 for t in merged}),
              jpeg=sum(1 for t in merged if t.get("jpeg")),
-             skipped=len(skipped), skippedPages=sorted({pg + 1 for pg, _ in skipped.values()}),
-             message=fatal or "; ".join(reasons[:3]))
+             skipped=len(torn), skippedPages=sorted({pg + 1 for pg, _ in torn.values()}),
+             message=why(torn) if torn or not flat else "",
+             alphaSkipped=len(flat), alphaPages=sorted({pg + 1 for pg, _ in flat.values()}),
+             alphaMessage=why(flat) if flat else "")
         return result
 
     @staticmethod
@@ -1417,6 +1488,7 @@ class _Batch:
         self.dist_sample = {}
         self.cancel_at = None
         self.settings = settings                # .joboptions (경성인쇄용 등) — Distiller에 그대로
+        self.alpha = None                       # (투명을 넣은 PS용 .joboptions 또는 None, 못 쓰는 이유) — 처음 쓸 때
         self.work_dir = work_dir                # PS·임시 PDF
         self.taken = taken                      # 이 묶음이 고른 PDF 이름(place_pdf가 이어 씀)
         self.taken_lock = threading.Lock()
@@ -1705,6 +1777,10 @@ def convert_many(files: list, engine: dict, cancel_file: str = "") -> list:
             info = inspect_file(src)            # 손상·암호 문서는 한글을 멈추게 한다 — 미리 거른다
             if info["status"] != "ok":
                 r.error = info["message"]
+            elif info["format"] == "hwpx" and engine["id"] == "2007":
+                # 2007은 HWPX를 모른다 — 열라고 하면 ZIP 바이트를 글자로 읽어 수백 쪽짜리 깨진 PDF가 나온다
+                # (2026-12-16 실측: 3쪽 문서가 623쪽). 이름이 .hwp여도 내용이 HWPX면 같다.
+                r.error = "한글 2007은 HWPX 문서를 열 수 없습니다 (2010 · 2022로 변환하세요)"
         results.append(r)
     for r in results:
         if not r.error:

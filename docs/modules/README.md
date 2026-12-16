@@ -15,7 +15,7 @@ Split out of the former single CLAUDE.md (2026-12-14, v1.4.5) so a session loads
 | [hwp-merge.md](hwp-merge.md) | 한글 합본 (`hwp_merge.py`) |
 | [cover.md](cover.md) | 표지 제작 (`hwp_cover.py`), 원고 1쪽 → 앞면 |
 | [hwp-pdf.md](hwp-pdf.md) | PDF 변환 (`hwp_topdf.py`): print-to-file + Distiller, versions, DEVMODE font mode, cancel, paper size, progress |
-| [ps-stitch.md](ps-stitch.md) | 한글 2010 torn pictures merged in the PostScript (`ps_stitch.py`) |
+| [ps-stitch.md](ps-stitch.md) | torn pictures (every version, incl. shadow/soft-edge pictures sent row by row) merged, gradient band seams removed and transparency (checkerboards, gradients that hid what is under them) made real transparency in the PostScript (`ps_stitch.py`) |
 | [pdf-compress.md](pdf-compress.md) | PDF 압축 Ghostscript loop |
 | [image-convert.md](image-convert.md) | 이미지 변환 endpoints and worker |
 | [build-workers.md](build-workers.md) | rebuilding Ghostscript / image_worker / hwp_worker, hidden imports |
