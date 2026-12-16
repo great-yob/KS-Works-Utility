@@ -1398,6 +1398,10 @@ class _Worker:
         act.GetDefault(ps)
         page = ps.Item("PageDef")
         page_w, page_h = int(page.Item("PaperWidth")), int(page.Item("PaperHeight"))
+        # PaperWidth/Height는 용지 자체(세로로 놓은 크기)이고 방향은 Landscape(1 = 가로)가 따로 정한다:
+        # 196×266 + 가로 = 보이는 쪽 266×196. 무시하면 세로 판형으로 찍혀 오른쪽이 잘린다(2026-12-16 실제 사고).
+        if int(page.Item("Landscape") or 0):
+            page_w, page_h = page_h, page_w
         r.paper = (page_w, page_h)
         self.batch.opened(self, r, _page_count(hwp))
 
