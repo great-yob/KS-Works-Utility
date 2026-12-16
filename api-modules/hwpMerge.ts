@@ -1,6 +1,6 @@
 import type { Express } from "express";
 import type { ApiModule } from "./types";
-import { getHwpWorkerCommand, tempDir } from "./shared";
+import { getHwpWorkerCommand, makeWorkDir, removeWorkDir } from "./shared";
 import { spawn, execFile, type ChildProcess } from "child_process";
 import path from "path";
 import fs from "fs";
@@ -29,25 +29,14 @@ let current: {
   cancelled: boolean;
 } | null = null;
 
-/** 작업마다 쓰는 임시 폴더(작업 정보 JSON, 간지·사본 문서). 끝나면 통째로 지운다. */
-function makeWorkDir(prefix: string): string {
-  const dir = path.join(tempDir, `${prefix}-${Date.now()}-${Math.round(Math.random() * 1e6)}`);
-  fs.mkdirSync(dir, { recursive: true });
-  return dir;
-}
-
 function writeJob(dir: string, job: object): string {
   const jobPath = path.join(dir, "job.json");
   fs.writeFileSync(jobPath, JSON.stringify(job), "utf-8");
   return jobPath;
 }
 
-function removeDir(dir: string) {
-  fs.rm(dir, { recursive: true, force: true }, () => {});
-}
-
 /** 같은 이름이 있으면 " (2)", " (3)"…을 붙여 비어 있는 이름을 고른다. */
-export function uniqueOutputPath(folder: string, ext: string): string {
+function uniqueOutputPath(folder: string, ext: string): string {
   const base = `${MERGE_PREFIX} ${path.basename(folder) || "문서"}`;
   let candidate = path.join(folder, `${base}${ext}`);
   for (let n = 2; fs.existsSync(candidate); n++) {
@@ -111,7 +100,7 @@ export const hwpMergeModule: ApiModule = {
         console.error("HWP merge scan error:", e);
         res.status(500).json({ error: "문서 검사 중 오류가 발생했습니다: " + e.message });
       } finally {
-        removeDir(dir);
+        removeWorkDir(dir);
       }
     });
 
@@ -212,7 +201,7 @@ export const hwpMergeModule: ApiModule = {
           }) + "\n"
         );
         res.end();
-        removeDir(dir);
+        removeWorkDir(dir);
       };
       child.on("close", (code) => finish(code));
       child.on("error", (err) => {

@@ -69,8 +69,6 @@ interface ElectronAPI {
   widget?: WidgetAPI;
   /** Subscribe to update status; returns an unsubscribe function. */
   onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
-  /** Trigger an update check manually. */
-  checkForUpdate: () => Promise<void>;
   /** The last status the main process sent (null before the first check). */
   getUpdateStatus?: () => Promise<UpdateStatus | null>;
   /** Quit and install a downloaded update. */

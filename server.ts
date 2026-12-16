@@ -7,7 +7,7 @@ import util from "util";
 const execFileAsync = util.promisify(execFile);
 import fs from "fs";
 import os from "os";
-import { tempDir, upload, getGhostscriptPath, getImageWorkerPath } from "./api-modules/shared";
+import { tempDir, getGhostscriptPath, getImageWorkerPath } from "./api-modules/shared";
 import { registerModules } from "./api-modules/registry";
 // Multi-environment path safety
 let currentDirName = "";
@@ -21,22 +21,23 @@ try {
 const app = express();
 const PORT = 3000;
 
-// Body size configuration for handling PDF files
-app.use(express.json({ limit: "500mb" }));
-app.use(express.urlencoded({ limit: "500mb", extended: true }));
+// Every request body is small JSON (file paths and options) — files are read in place by path.
+app.use(express.json({ limit: "10mb" }));
 
-// tempDir, the multer `upload` instance, and native-binary path helpers now live
-// in api-modules/shared.ts so every utility module resolves them the same way.
+// tempDir and the native-binary path helpers live in api-modules/shared.ts so every
+// utility module resolves them the same way.
 
-// REST API endpoint for iterative PDF auto-compression
-app.post("/api/compress", upload.single("file"), async (req, res) => {
+// REST API endpoint for iterative PDF auto-compression.
+// Body: { path, targetSize } — Ghostscript reads the original in place; the result is saved
+// beside it as 압축_<name>.pdf (attempts are kept in tempDir and removed at the end).
+app.post("/api/compress", async (req, res) => {
   try {
-    const file = req.file;
-    if (!file) {
-      return res.status(400).json({ error: "PDF 파일을 업로드해주세요." });
+    const inputPath = (req.body?.path || "").toString();
+    if (!inputPath || !fs.existsSync(inputPath)) {
+      return res.status(400).json({ error: "PDF 파일을 찾을 수 없습니다." });
     }
 
-    const originalSize = file.size;
+    const originalSize = fs.statSync(inputPath).size;
     const targetMB = parseFloat((req.body.targetSize || "5").toString());
     const targetBytes = targetMB * 1024 * 1024;
 
@@ -106,7 +107,7 @@ app.post("/api/compress", upload.single("file"), async (req, res) => {
         "-dGrayImageFilter=/DCTEncode",
         `-dJPEGQ=${currentJpegQ}`,
         `-sOutputFile=${outputPath}`,
-        file.path
+        inputPath
       ];
 
       try {
@@ -198,42 +199,25 @@ app.post("/api/compress", upload.single("file"), async (req, res) => {
       logs.push(`[선택] 목표 안에서 화질이 가장 좋은 시도 ${chosen.n} 결과를 씀`);
     }
 
-    // Determine final download path and check if originalPath was provided
-    let savedDirectly = false;
-    let finalFileName = file.originalname.replace(/\.[^/.]+$/, "") + "_compressed.pdf";
-    const originalPath = req.body.originalPath;
-
-    if (originalPath && fs.existsSync(path.dirname(originalPath))) {
-      try {
-        const originalDir = path.dirname(originalPath);
-        const originalExt = path.extname(originalPath);
-        const baseName = path.basename(originalPath, originalExt);
-        const newFileName = `압축_${baseName}${originalExt}`;
-        const finalSavedPath = path.join(originalDir, newFileName);
-        
-        fs.copyFileSync(outputPath, finalSavedPath);
-        savedDirectly = true;
-        finalFileName = newFileName;
-        logs.push(`[완료] ${newFileName} · ${mb(currentSize)}`);
-      } catch (e) {
-        console.error("Failed to copy to original dir:", e);
-      }
+    // Save beside the original, then drop the temp copy (it used to stay in tempDir forever).
+    const originalExt = path.extname(inputPath);
+    const finalFileName = `압축_${path.basename(inputPath, originalExt)}${originalExt}`;
+    const finalSavedPath = path.join(path.dirname(inputPath), finalFileName);
+    try {
+      fs.copyFileSync(outputPath, finalSavedPath);
+    } catch (e: any) {
+      throw new Error(`결과를 원본 폴더에 저장하지 못했습니다: ${e.message}`);
+    } finally {
+      removeFile(outputPath);
     }
-
-    // Clean up original uploaded file
-    if (fs.existsSync(file.path)) {
-      fs.unlinkSync(file.path);
-    }
-
-    if (!savedDirectly) logs.push(`[완료] ${mb(currentSize)}`);
+    logs.push(`[완료] ${finalFileName} · ${mb(currentSize)}`);
 
     res.json({
       success: true,
       fileName: finalFileName,
-      downloadId: path.basename(outputPath),
+      outputDir: path.dirname(finalSavedPath),
       originalSize,
       compressedSize: currentSize,
-      savedDirectly,
       logs
     });
   } catch (error: any) {
@@ -242,100 +226,6 @@ app.post("/api/compress", upload.single("file"), async (req, res) => {
       success: false,
       error: error.message || "PDF 압축 도중 오류가 발생했습니다.",
     });
-  }
-});
-
-// REST API endpoint for Image Conversion (invokes Python worker via file upload - legacy fallback)
-app.post("/api/image/convert", upload.single("file"), async (req, res) => {
-  try {
-    const file = req.file;
-    if (!file) {
-      return res.status(400).json({ error: "이미지 파일을 업로드해주세요." });
-    }
-
-    const { dpi = "300", uppercase = "false", originalPath } = req.body;
-    
-    // We must ensure the file extension matches the original file so the python worker knows what to do (e.g., .wmf)
-    const ext = path.extname(file.originalname).toLowerCase();
-    const renamedInput = file.path + ext;
-    fs.renameSync(file.path, renamedInput);
-
-    const workerPath = getImageWorkerPath();
-
-    const outputDir = path.join(tempDir, "image_out_" + Date.now());
-    
-    const args = [
-      "--input", renamedInput,
-      "--output", outputDir,
-      "--dpi", dpi.toString()
-    ];
-    
-    if (uppercase === "true") {
-      args.push("--uppercase");
-    }
-
-    execFile(workerPath, args, { maxBuffer: 1024 * 1024 * 50 }, (error, stdout, stderr) => {
-      // Cleanup renamed input
-      if (fs.existsSync(renamedInput)) {
-        try { fs.unlinkSync(renamedInput); } catch(e){}
-      }
-      
-      if (error) {
-        console.error("Image Worker Error:", error, stderr);
-        return res.status(500).json({ error: "이미지 변환 중 오류가 발생했습니다." });
-      }
-      
-      try {
-        const result = JSON.parse(stdout.trim());
-        if (!result.success) {
-          return res.status(500).json({ error: result.error });
-        }
-        
-        const outFilePath = result.outputFile;
-        const outFileName = path.basename(outFilePath);
-        
-        // Handle original path copy
-        let savedDirectly = false;
-        let finalFileName = file.originalname.replace(/\.[^/.]+$/, "") + (uppercase === "true" ? ".JPEG" : ".jpg");
-        
-        if (originalPath && fs.existsSync(path.dirname(originalPath))) {
-          try {
-            const originalDir = path.dirname(originalPath);
-            const baseName = path.basename(originalPath, ext);
-            finalFileName = `변환_${baseName}${uppercase === "true" ? ".JPEG" : ".jpg"}`;
-            const finalSavedPath = path.join(originalDir, finalFileName);
-            
-            fs.copyFileSync(outFilePath, finalSavedPath);
-            savedDirectly = true;
-          } catch (e) {
-            console.error("Failed to copy to original dir:", e);
-          }
-        }
-        
-        // Return downloadId so frontend can download if direct save failed
-        const downloadId = "img_" + Date.now() + "_" + outFileName;
-        const tempCopyPath = path.join(tempDir, downloadId);
-        fs.copyFileSync(outFilePath, tempCopyPath);
-        
-        // Clean up output dir
-        fs.rmSync(outputDir, { recursive: true, force: true });
-        
-        res.json({
-          success: true,
-          fileName: finalFileName,
-          downloadId: downloadId,
-          savedDirectly: savedDirectly
-        });
-        
-      } catch (e) {
-        console.error("Failed to parse worker output:", e);
-        res.status(500).json({ error: "워커 응답을 파싱할 수 없습니다." });
-      }
-    });
-
-  } catch (e: any) {
-    console.error("Server error:", e);
-    res.status(500).json({ error: "서버 내부 오류: " + e.message });
   }
 });
 
@@ -482,33 +372,6 @@ app.post("/api/open-folder", (req, res) => {
     res.json({ success: true });
   } catch (e: any) {
     res.status(500).json({ error: "폴더를 열 수 없습니다: " + e.message });
-  }
-});
-
-// Download endpoint for the compressed file
-app.get("/api/download/:filename", (req, res) => {
-  const filename = req.params.filename;
-  const originalFileName = (req.query.filename as string) || filename;
-  const filePath = path.join(tempDir, filename);
-  
-  // Basic security check to prevent directory traversal
-  if (!filePath.startsWith(tempDir)) {
-    return res.status(403).send("Forbidden");
-  }
-
-  if (fs.existsSync(filePath)) {
-    res.download(filePath, originalFileName, (err) => {
-      // Clean up the file after successful or failed download
-      try {
-        if (fs.existsSync(filePath)) {
-          fs.unlinkSync(filePath);
-        }
-      } catch (e) {
-        console.error("Cleanup error:", e);
-      }
-    });
-  } else {
-    res.status(404).send("File not found or already downloaded.");
   }
 });
 

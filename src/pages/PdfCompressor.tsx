@@ -1,5 +1,5 @@
 import React, { useState, useRef, DragEvent } from "react";
-import { FileText, Sliders, Terminal, AlertCircle, FileUp, CheckCircle, RotateCcw, FolderOpen } from "lucide-react";
+import { FileText, Sliders, Terminal, AlertCircle, FileUp, CheckCircle, FolderOpen } from "lucide-react";
 import { ActiveFileState, TargetOption } from "../types";
 import ResetButton from "../components/ResetButton";
 import LogView, { fromText, type LogTone } from "../components/LogView";
@@ -15,11 +15,6 @@ const TARGET_OPTIONS: TargetOption[] = [
   { id: "10mb", label: "10 MB", value: 10, badge: "포털 대용량" },
   { id: "custom", label: "직접 입력", value: 15, badge: "목표 직접 지정" },
 ];
-
-const dirOf = (p: string) => {
-  const i = Math.max(p.lastIndexOf("\\"), p.lastIndexOf("/"));
-  return i >= 0 ? p.substring(0, i) : p;
-};
 
 export default function PdfCompressor() {
   const [targetSizeId, setTargetSizeId] = useState<string>("5mb");
@@ -124,24 +119,16 @@ export default function PdfCompressor() {
     setFileState((prev) => ({ ...prev, status: "compressing" }));
 
     const targetMB = getSelectedTargetSizeMB();
-    const formData = new FormData();
-    formData.append("targetSize", targetMB.toString());
-
-    let originalPath = "";
-    if (window.electronAPI) {
-      originalPath = window.electronAPI.getPathForFile(file);
-    } else if ((file as any).path) {
-      originalPath = (file as any).path;
-    }
-
-    if (originalPath) {
-      formData.append("originalPath", originalPath);
-    }
-
-    formData.append("file", file);
+    // 원본을 그 자리에서 읽는다(파일을 서버로 올리지 않음) — 경로는 Electron에서만 얻는다.
+    const originalPath = window.electronAPI?.getPathForFile(file) || "";
 
     try {
-      const response = await fetch("/api/compress", { method: "POST", body: formData });
+      if (!originalPath) throw new Error("파일 경로를 알 수 없습니다. 앱에서 파일을 다시 첨부해 주세요.");
+      const response = await fetch("/api/compress", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: originalPath, targetSize: targetMB }),
+      });
 
       if (!response.ok) {
         const errorData = await response.json();
@@ -152,7 +139,7 @@ export default function PdfCompressor() {
       if (result.success) {
         setProgress(100);
         await new Promise((resolve) => setTimeout(resolve, 600));
-        if (originalPath && result.savedDirectly) setSavedFolder(dirOf(originalPath));
+        setSavedFolder(result.outputDir || "");
         setFileState((prev) => ({ ...prev, status: "success", result: result }));
       } else {
         throw new Error(result.error || "압축을 수행할 수 없습니다.");
@@ -288,7 +275,6 @@ export default function PdfCompressor() {
                 <input id="file-input" type="file" ref={fileInputRef} onChange={handleFileChange} accept=".pdf,application/pdf" className="hidden" />
                 <FileUp className="w-7 h-7 text-blue-400 mb-1.5" />
                 <p className="text-ink text-sm font-medium">PDF 파일 첨부</p>
-                <p className="text-slate-500 text-[13px] mt-0.5">최대 500MB</p>
               </div>
             ) : (
               <div className="flex-1 flex flex-col gap-2 min-h-0 justify-center">

@@ -2,7 +2,6 @@ import path from "path";
 import os from "os";
 import fs from "fs";
 import { execFile } from "child_process";
-import multer from "multer";
 
 /**
  * Shared backend utilities used by every API module. Centralizes the
@@ -75,6 +74,24 @@ if (!fs.existsSync(tempDir)) {
   fs.mkdirSync(tempDir, { recursive: true });
 }
 
+/**
+ * 하루 넘게 남은 작업 폴더·파일을 지운다. 정상 종료된 작업은 스스로 치우지만, 작업 중에 앱이
+ * 강제 종료되면 남는다(PDF 변환의 PostScript 폴더가 830MB로 남아 있던 적이 있음, 2026-12).
+ * 하루로 잡아 다른 창(개발 실행 등)에서 진행 중인 작업은 건드리지 않는다.
+ */
+function sweepStaleTemp(maxAgeMs = 24 * 60 * 60 * 1000) {
+  const now = Date.now();
+  let names: string[] = [];
+  try { names = fs.readdirSync(tempDir); } catch { return; }
+  for (const name of names) {
+    const p = path.join(tempDir, name);
+    try {
+      if (now - fs.statSync(p).mtimeMs > maxAgeMs) fs.rm(p, { recursive: true, force: true }, () => {});
+    } catch { /* 지우는 중 사라졌거나 잠김 — 다음 실행 때 다시 */ }
+  }
+}
+sweepStaleTemp();
+
 /** 작업마다 쓰는 임시 폴더(작업 정보 JSON 등). 끝나면 removeWorkDir로 통째로 지운다. */
 export function makeWorkDir(prefix: string): string {
   const dir = path.join(tempDir, `${prefix}-${Date.now()}-${Math.round(Math.random() * 1e6)}`);
@@ -140,15 +157,3 @@ export function electronClipboard(): { readBuffer(format: string): Buffer; clear
     return null;
   }
 }
-
-/** Shared multer instance: disk storage into tempDir, 500MB cap. */
-export const upload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, tempDir),
-    filename: (_req, _file, cb) =>
-      cb(null, Date.now() + "-" + Math.round(Math.random() * 1e9) + ".pdf"),
-  }),
-  limits: {
-    fileSize: 500 * 1024 * 1024, // 500MB
-  },
-});

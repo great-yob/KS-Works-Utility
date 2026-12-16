@@ -5,7 +5,6 @@ import {
   Terminal,
   AlertCircle,
   CheckCircle,
-  RotateCcw,
   FolderOpen,
   GripVertical,
   ChevronUp,

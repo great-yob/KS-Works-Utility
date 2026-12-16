@@ -4,7 +4,6 @@ import { getHwpWorkerCommand } from "./shared";
 import { spawn, execFile } from "child_process";
 import path from "path";
 import fs from "fs";
-import os from "os";
 import util from "util";
 
 const execFileAsync = util.promisify(execFile);
@@ -41,7 +40,7 @@ export const hwpImageModule: ApiModule = {
         const { cmd, args } = getHwpWorkerCommand(["--scan", "--input", filePath]);
 
         // 수백 MB급 HWP는 워커가 임시 복사 후 여는 구조라 30초로는 부족할 수 있다
-        const { stdout, stderr } = await execFileAsync(cmd, args, {
+        const { stdout } = await execFileAsync(cmd, args, {
           maxBuffer: 1024 * 1024 * 50,
           timeout: 180000,
         });

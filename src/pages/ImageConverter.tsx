@@ -1,5 +1,5 @@
 import React, { useState, useRef, DragEvent, useEffect } from "react";
-import { UploadCloud, Settings, Sliders, Terminal, AlertCircle, CheckCircle, RotateCcw, FolderOpen } from "lucide-react";
+import { UploadCloud, Settings, Sliders, Terminal, AlertCircle, CheckCircle, FolderOpen } from "lucide-react";
 import ResetButton from "../components/ResetButton";
 import LogView, { log, type LogEntry } from "../components/LogView";
 import { useReportBusy } from "../widget/useWidget";

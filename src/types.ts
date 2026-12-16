@@ -1,13 +1,11 @@
 export interface CompressionResult {
   success: boolean;
   fileName: string;
+  /** 결과를 저장한 폴더(원본 폴더) — "폴더 열기" 버튼용. */
+  outputDir: string;
   originalSize: number;
   compressedSize: number;
-  iterations?: number;
-  imagesOptimized?: number;
   logs: string[];
-  downloadUrl?: string; // Legacy
-  downloadId?: string; // New temp file ID
 }
 
 export interface ActiveFileState {

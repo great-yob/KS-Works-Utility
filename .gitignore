@@ -7,7 +7,8 @@ dist/
 /release*/
 coverage/
 
-# Native binary download/extraction artifact (re-created by download_gs.mjs)
+# Ghostscript installer downloaded to update resources/ghostscript/bin (not shipped)
+gs*w64.exe
 gs_installer.exe
 
 # Python worker build intermediates

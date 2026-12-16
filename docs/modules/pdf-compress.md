@@ -1,9 +1,9 @@
 # PDF 압축 (`/api/compress` inline in `server.ts` + `src/pages/PdfCompressor.tsx`)
 
-Ghostscript from `resources/ghostscript/` (`node download_gs.mjs`, see [build-workers.md](build-workers.md)). Output: `압축_<name>.pdf` beside the original.
+Ghostscript 10.07.1 from `resources/ghostscript/bin/` — only `gswin64c.exe` + `gsdll64.dll` (see [build-workers.md](build-workers.md)). Output: `압축_<name>.pdf` beside the original.
 
 ## API
-- `POST /api/compress` — multer disk upload; runs the Ghostscript size-targeting loop (see below).
+- `POST /api/compress` — JSON `{ path, targetSize }`: Ghostscript reads the original **in place** (no upload, so no size cap), runs the size-targeting loop (see below), copies the chosen attempt to `압축_<name>.pdf` beside the original and deletes it from the temp dir; responds `{ fileName, outputDir, originalSize, compressedSize, logs }`. A failed copy is an error. (Until 2026-12 the page uploaded the whole PDF through multer, and the chosen attempt stayed in the temp dir — only a never-called `/api/download` would have removed it.)
 
 ## Compression algorithm (`/api/compress`)
 

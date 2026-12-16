@@ -85,9 +85,6 @@ if (!app.isPackaged) app.setPath('userData', path.join(app.getPath('appData'), '
 // Force production environment in Electron so Vite dev server isn't started
 process.env.NODE_ENV = 'production';
 
-// Increase max heap size to 8GB for handling very large PDF files
-app.commandLine.appendSwitch('js-flags', '--max-old-space-size=8192');
-
 // We import the bundled server.cjs in production
 import { startServer } from './server';
 
@@ -151,9 +148,6 @@ function setupAutoUpdater(win: BrowserWindow) {
   autoUpdater.on('error', (err) => { logUpdate('error ' + String(err?.message || err)); send({ state: 'error', message: String(err?.message || err), version: pending }); });
 
   // Renderer-initiated actions.
-  ipcMain.handle('update:check', () => autoUpdater.checkForUpdates().catch((e) => {
-    console.error('Update check failed:', e);
-  }));
   ipcMain.handle('update:install', () => { logUpdate('install requested by user'); autoUpdater.quitAndInstall(); });
   ipcMain.handle('update:last', () => last);
 
