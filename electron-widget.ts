@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, screen, type Rectangle } from 'electron';
+import { app, BrowserWindow, ipcMain, powerMonitor, screen, type Rectangle } from 'electron';
 import {
   DOCK,
   PANEL,
@@ -335,17 +335,28 @@ export function setupWidget(d: Deps) {
     sendState();
   };
 
-  const centeredAppBounds = (): Rectangle => {
-    const a = screen.getPrimaryDisplay().workArea;
+  // 앱으로 돌아갈 때 앱 창은 독이 있는 모니터에 연다: 위젯으로 들어가기 전 자리가 같은 모니터면 그 자리,
+  // 아니면(다른 모니터였거나, 위젯 모드로 시작해 자리가 없으면) 그 모니터 가운데. 예전에는 늘 주 모니터였다.
+  const appBoundsNearDock = (): Rectangle => {
+    const display = dock && !dock.isDestroyed()
+      ? screen.getDisplayMatching(barRect(dock.getBounds()))
+      : screen.getPrimaryDisplay();
+    if (appPos) {
+      const prev = { ...appPos, ...d.appSize };
+      if (screen.getDisplayMatching(prev).id === display.id) return prev;
+    }
+    const a = display.workArea;
+    // appSize는 주 모니터에 맞춘 크기 — 더 작은 모니터면 왼쪽·위가 잘리지 않게 작업 영역 안에서 시작
     return {
-      x: Math.round(a.x + (a.width - d.appSize.width) / 2),
-      y: Math.round(a.y + (a.height - d.appSize.height) / 2),
+      x: Math.max(a.x, Math.round(a.x + (a.width - d.appSize.width) / 2)),
+      y: Math.max(a.y, Math.round(a.y + (a.height - d.appSize.height) / 2)),
       ...d.appSize,
     };
   };
 
   const toApp = () => {
     if (state.mode === 'app') return;
+    const appBounds = appBoundsNearDock(); // 독을 숨기기 전에(그 모니터 기준)
     state = { mode: 'app', panel: null };
     dragEnd();
     setInteractive(false);
@@ -354,7 +365,7 @@ export function setupWidget(d: Deps) {
     main.setAlwaysOnTop(false);
     main.setSkipTaskbar(false);
     main.webContents.setZoomFactor(d.appZoom);
-    placeExact(main, appPos ? { ...appPos, ...d.appSize } : centeredAppBounds());
+    placeExact(main, appBounds);
     d.writeSettings({ mode: 'app' });
     sendState();
     showWhenRendered();
@@ -403,26 +414,46 @@ export function setupWidget(d: Deps) {
     d.broadcastSettings();
   };
 
+  // 독이 있는 모니터의 중앙 하단으로. 주 모니터면 자리를 비워 둔다(해상도가 바뀌어도 늘 중앙 하단);
+  // 보조 모니터면 그 자리를 기억한다 — 비워 두면 다음 시작·모니터 변경 때 주 모니터로 건너갔다.
   const resetPosition = () => {
-    saveWidget({ position: null });
     if (dock && !dock.isDestroyed()) {
       const n = config().modules.length;
-      placeExact(dock, defaultDockBounds(n, screen.getDisplayMatching(dock.getBounds())));
+      const display = screen.getDisplayMatching(barRect(dock.getBounds()));
+      const b = defaultDockBounds(n, display);
+      saveWidget({ position: display.id === screen.getPrimaryDisplay().id ? null : { x: b.x, y: b.y } });
+      placeExact(dock, b);
       if (state.mode === 'widget' && state.panel && main.isVisible()) placePanel();
+    } else {
+      saveWidget({ position: null });
     }
     d.broadcastSettings();
   };
 
-  // 모니터를 빼거나 배율이 바뀌어 막대가 화면 밖으로 나가면 중앙 하단으로.
-  const recheckDisplays = () => {
-    if (!dock || dock.isDestroyed() || state.mode !== 'widget') return;
-    if (!barVisible(dock.getBounds())) {
-      placeExact(dock, defaultDockBounds(config().modules.length));
+  // 모니터 구성이 바뀌면 독을 기억한 자리(dockBounds)에 다시 놓는다 — 그 자리가 안 보일 때만 중앙 하단.
+  // 모니터 절전: Windows는 꺼진 모니터를 '빠짐'(display-removed)으로 알린다. 예전에는 그때 주 모니터로 옮기기만
+  // 하고 모니터가 돌아와도(display-added) 그대로 두어, 보조 모니터에 둔 독이 절전 뒤 주 모니터에 남았다(재시작하면
+  // 기억한 자리로 돌아옴 — 저장값은 그대로라서). 깨어날 때 알림이 몰려오고 Windows도 창을 옮기므로 잠시 기다렸다가
+  // 놓고, 늦게 끝나는 재배치를 위해 한 번 더 본다.
+  const fitDock = () => {
+    if (!dock || dock.isDestroyed() || state.mode !== 'widget' || drag) return;
+    const want = dockBounds(config());
+    const b = dock.getBounds();
+    if (off(b.x, want.x) || off(b.y, want.y) || off(b.width, want.width) || off(b.height, want.height)) {
+      placeExact(dock, want);
       if (state.panel && main.isVisible()) placePanel();
     }
   };
+  let fitTimers: NodeJS.Timeout[] = [];
+  const recheckDisplays = () => {
+    fitTimers.forEach(clearTimeout);
+    fitTimers = [setTimeout(fitDock, 800), setTimeout(fitDock, 3000)];
+  };
+  screen.on('display-added', recheckDisplays);
   screen.on('display-removed', recheckDisplays);
   screen.on('display-metrics-changed', recheckDisplays);
+  powerMonitor.on('resume', recheckDisplays);
+  powerMonitor.on('unlock-screen', recheckDisplays);
 
   // ---- IPC --------------------------------------------------------------------------------
   ipcMain.handle('widget:get-state', () => state);
