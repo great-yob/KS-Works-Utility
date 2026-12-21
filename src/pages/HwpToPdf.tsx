@@ -9,6 +9,7 @@ import {
   Plus,
   Sparkles,
   CircleStop,
+  Check,
 } from "lucide-react";
 import ResetButton from "../components/ResetButton";
 import { Lane, Lanes, RunRing, StepDots } from "../components/RunProgress";
@@ -19,7 +20,8 @@ import { openFolder, readNdjson } from "../api";
 /**
  * PDF 변환 (KS-AutoCover 이식). 고른 버전의 한글을 숨겨 띄워 문서를 열고 Adobe PDF 프린터로 인쇄한다 —
  * Acrobat의 인쇄 설정(경성인쇄용 등)이 그대로 쓰이고, 쪽마다 문서의 용지 크기대로 나온다.
- * 결과는 원본 옆의 "이름.pdf"(있으면 "이름 (1).pdf").
+ * 결과는 원본 옆의 "이름.pdf"(있으면 "이름 (1).pdf"). 변환할 페이지를 고르면 한글 인쇄의 '일부분'(쪽번호
+ * 기준)으로 그 쪽만 — "(3-5p) 이름.pdf" / "(3p) 이름.pdf".
  *
  * 한글 버전에 따라 결과가 달라서(글자 모양·줄 배치) 사용자가 고른다. 트루타입 글꼴 다운로드 옵션
  * (자동/윤곽선)은 Adobe PDF 인쇄 기본 설정을 변환하는 동안만 바꾸고 끝나면 되돌린다.
@@ -92,15 +94,48 @@ type Live = { index: number; name: string; page: number; pages: number; phase: "
 type Version = { id: "2010" | "2007" | "2022"; major: number; installed: boolean; exe: string; registered: boolean };
 type Status = "idle" | "scanning" | "ready" | "converting" | "done" | "error";
 type Font = "auto" | "outline";
-type Options = { version: Version["id"]; font: Font };
+type Scope = "all" | "range";
+/** from/to = 입력 칸의 글자 그대로(숫자만) — 변환할 쪽은 pageRange()가 읽는다 */
+type Options = { version: Version["id"]; font: Font; scope: Scope; from: string; to: string };
 
-const DEFAULT_OPTIONS: Options = { version: "2010", font: "auto" };
+const DEFAULT_OPTIONS: Options = { version: "2010", font: "auto", scope: "all", from: "", to: "" };
 const CANCELLED = "취소되었습니다"; // hwp_topdf가 취소한 문서에 다는 이유
 
-const VERSION_CARDS: { id: Version["id"]; label: string; desc: string }[] = [
+/** 체크 상자 카드(삽입그림 정리의 추가 기능처럼). 둘 중 하나만 켜진다 — 문서 전체가 기본이고, 페이지 선택을
+ *  끄면 다시 문서 전체(문서 전체는 눌러도 꺼지지 않음). */
+const SCOPE_CARDS: { id: Scope; label: string; desc: string; tip?: string }[] = [
+  { id: "all", label: "문서 전체", desc: "기본" },
+  {
+    id: "range",
+    label: "페이지 선택",
+    desc: "한글 쪽번호 기준",
+    tip: "한글 인쇄의 '일부분'과 같이 쪽번호(새 번호로 시작이 반영된 번호)로 고릅니다",
+  },
+];
+
+/**
+ * 변환할 쪽 = 한글 인쇄의 '일부분'(쪽번호 기준 — 새 번호로 시작이 반영된 번호). 앞 칸만 쓰면 그 쪽만.
+ * 고칠 것이 있으면 why(시작 버튼에 그대로 보임). PDF 이름은 "(3-5p) 이름.pdf" / "(3p) 이름.pdf".
+ */
+type PageRange = { from: number; to: number; text: string; prefix: string };
+function pageRange(o: Options): { range?: PageRange; why?: string } {
+  if (o.scope !== "range") return {};
+  if (!o.from) return { why: o.to ? "시작 쪽을 입력하세요" : "변환할 쪽을 입력하세요" };
+  const from = Number(o.from);
+  const to = o.to ? Number(o.to) : from;
+  if (from < 1) return { why: "쪽번호는 1부터입니다" };
+  if (to < from) return { why: "끝 쪽이 시작 쪽보다 앞입니다" };
+  return from === to
+    ? { range: { from, to, text: `${from}`, prefix: `(${from}p) ` } }
+    : { range: { from, to, text: `${from}~${to}`, prefix: `(${from}-${to}p) ` } };
+}
+const digits = (v: string) => v.replace(/\D/g, "").slice(0, 5);
+
+/** 한 줄 카드 — 오른쪽 글은 기본값에만(사용자 의견 2026-12-21). 2007의 HWPX 불가는 툴팁과 파일 목록 칩으로 */
+const VERSION_CARDS: { id: Version["id"]; label: string; desc: string; tip?: string }[] = [
   { id: "2010", label: "한글 2010", desc: "기본" },
-  { id: "2007", label: "한글 2007", desc: "HWPX 불가" },
   { id: "2022", label: "한글 2022", desc: "" },
+  { id: "2007", label: "한글 2007", desc: "", tip: "HWPX 문서는 열 수 없음" },
 ];
 
 const FONT_OPTIONS: { id: Font; label: string }[] = [
@@ -177,6 +212,7 @@ export default function HwpToPdf() {
   const addLogs = (...entries: LogEntry[]) => setLogs((prev) => [...prev, ...entries]);
   const versionOf = (id: string) => versions?.find((v) => v.id === id);
   const engineOk = !!versionOf(options.version)?.installed;
+  const { range, why: rangeWhy } = pageRange(options);
 
   /* ── 설치된 한글 · 프린터 ── */
 
@@ -280,7 +316,7 @@ export default function HwpToPdf() {
   /* ── 변환 ── */
 
   const startConvert = async () => {
-    if (busy || selected.length === 0 || !engineOk || !printer) return;
+    if (busy || selected.length === 0 || !engineOk || !printer || rangeWhy) return;
     const order = selected.map((f) => f.id);
     const patch = (index: number, fields: Partial<PdfFile>) => {
       const id = order[index];
@@ -296,7 +332,8 @@ export default function HwpToPdf() {
     setLive(null);
     setRunOrder(order);
     const fontLabel = FONT_OPTIONS.find((o) => o.id === options.font)?.label;
-    addLogs(log("시작", `한글 ${options.version} · 글꼴 ${fontLabel} · 문서 ${selected.length}개`));
+    const rangeLabel = range ? ` · 쪽번호 ${range.text}` : "";
+    addLogs(log("시작", `한글 ${options.version} · 글꼴 ${fontLabel}${rangeLabel} · 문서 ${selected.length}개`));
     if (held) addLogs(log("제외", `HWPX ${held}개 — 한글 2007은 HWPX를 열 수 없음 (2010 · 2022로 변환)`, "warn"));
 
     let finalStatus: Status = "done";
@@ -305,7 +342,12 @@ export default function HwpToPdf() {
       const response = await fetch("/api/hwp-pdf/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ files: selected.map((f) => f.path), version: options.version, font: options.font }),
+        body: JSON.stringify({
+          files: selected.map((f) => f.path),
+          version: options.version,
+          font: options.font,
+          ...(range ? { range: { from: range.from, to: range.to } } : {}),
+        }),
       });
       if (!response.ok || !response.body) {
         const data = await response.json().catch(() => ({}));
@@ -348,6 +390,20 @@ export default function HwpToPdf() {
               : {}),
           });
           break;
+        case "range": {
+          // 변환할 쪽: 한글이 인쇄한 쪽 수가 입력한 쪽 수와 다름. 많으면 같은 쪽번호가 여러 곳(구역마다 새 번호로
+          // 시작 — 한글 2010·2007은 그 번호인 쪽을 모두 인쇄), 적으면 없는 번호(2022는 쪽번호가 찍힌 쪽만)
+          const more = data.pages > data.asked;
+          docLog(
+            data.index,
+            log(
+              "쪽",
+              `쪽번호 ${data.text} → ${data.pages}쪽 변환 (${more ? "같은 번호가 여러 곳" : "없는 번호는 건너뜀"})`,
+              more ? "warn" : "info"
+            )
+          );
+          break;
+        }
         case "printed":
           patch(data.index, { stage: "pdf" });
           setLive((l) => (l && l.index === data.index ? { ...l, page: l.pages || l.page, phase: "pdf" } : l));
@@ -587,25 +643,85 @@ export default function HwpToPdf() {
         </h3>
 
         <div className="flex-1 overflow-auto terminal-scroll pr-1 -mr-1 flex flex-col gap-2">
-          <div className="mb-0.5 text-[13px] font-semibold text-slate-400">문서를 열 한글 버전</div>
+          <div className="mb-0.5 text-[13px] font-semibold text-slate-400">한글 버전</div>
           {VERSION_CARDS.map((card) => {
             const v = versionOf(card.id);
             const installed = !!v?.installed;
             const on = options.version === card.id;
-            const desc = versions === null ? "확인 중…" : installed ? card.desc || "설치됨" : "설치 안 됨";
+            const tip = installed
+              ? [v?.exe, card.tip].filter(Boolean).join("\n")
+              : versions === null
+                ? "설치된 한글을 확인하는 중"
+                : "이 PC에 설치되어 있지 않습니다";
             return (
               <button
                 key={card.id}
                 onClick={() => setOptions((o) => ({ ...o, version: card.id }))}
                 disabled={busy || !installed}
-                title={installed ? v?.exe : "이 PC에 설치되어 있지 않습니다"}
-                className={`${cardClass(on && installed)} px-3 py-2.5 text-left no-drag disabled:opacity-45 disabled:cursor-not-allowed`}
+                title={tip}
+                className={`${cardClass(on && installed)} h-11 px-3 flex items-center gap-2 text-left no-drag disabled:opacity-45 disabled:cursor-not-allowed`}
               >
-                <span className="block text-base">{card.label}</span>
-                <span className="text-[13px] opacity-70">{desc}</span>
+                <span className="text-base truncate">{card.label}</span>
+                {card.desc && <span className="ml-auto shrink-0 text-[13px] opacity-70">{card.desc}</span>}
               </button>
             );
           })}
+
+          {/* 변환 범위 — 한글 인쇄의 '문서 전체' / '일부분'. '현재 쪽'은 문서를 열어 둔 채 인쇄하는 게 아니라 없음.
+              체크 상자 카드 둘 중 하나만 켜짐(SCOPE_CARDS) */}
+          <div className="mt-2 mb-0.5 text-[13px] font-semibold text-slate-400">변환 범위</div>
+          {SCOPE_CARDS.map((card) => {
+            const checked = options.scope === card.id;
+            return (
+              <button
+                key={card.id}
+                role="checkbox"
+                aria-checked={checked}
+                onClick={() =>
+                  setOptions((o) => ({ ...o, scope: card.id === "range" && o.scope === "range" ? "all" : card.id }))
+                }
+                disabled={busy}
+                title={card.tip}
+                className={`${cardClass(checked)} h-11 px-3 flex items-center gap-2.5 text-left no-drag disabled:opacity-50`}
+              >
+                <span
+                  className={`w-5 h-5 shrink-0 rounded-md border-2 flex items-center justify-center ${
+                    checked ? "bg-rose-400 border-rose-400" : "border-ink/25"
+                  }`}
+                >
+                  {checked && <Check className="w-4 h-4 text-slate-900" strokeWidth={3} />}
+                </span>
+                <span className="text-base truncate">{card.label}</span>
+                <span className="ml-auto shrink-0 text-[13px] opacity-70">{card.desc}</span>
+              </button>
+            );
+          })}
+          {options.scope === "range" && (
+            <div className="bg-fill border border-line-strong p-3 rounded-xl flex items-center gap-2">
+              {(["from", "to"] as const).map((key, i) => (
+                <React.Fragment key={key}>
+                  {i > 0 && <span className="text-slate-400 font-semibold">~</span>}
+                  <input
+                    value={options[key]}
+                    onChange={(e) => {
+                      const value = digits(e.target.value);
+                      setOptions((o) => ({ ...o, [key]: value }));
+                    }}
+                    inputMode="numeric"
+                    placeholder={key === "from" ? "시작 쪽" : "끝 쪽"}
+                    disabled={busy}
+                    title={key === "from" ? "변환할 첫 쪽번호" : "변환할 마지막 쪽번호 — 비우면 앞 칸의 쪽만"}
+                    // 잘못된 입력은 테두리만 붉게 — 이유는 시작 버튼에 나온다
+                    className={`min-w-0 flex-1 bg-shade/40 border rounded-lg py-1.5 px-2 text-base text-center tabular-nums text-rose-300 placeholder:text-ink/30 focus:outline-none disabled:opacity-50 no-drag ${
+                      (options.from || options.to) && rangeWhy
+                        ? "border-red-400/70 focus:border-red-400"
+                        : "border-line-strong focus:border-rose-400"
+                    }`}
+                  />
+                </React.Fragment>
+              ))}
+            </div>
+          )}
 
           <h3 className="mt-3 mb-1 text-slate-300 text-[15px] font-bold tracking-wide flex items-center gap-2">
             <Sparkles className="w-[18px] h-[18px] text-rose-400" /> 추가기능
@@ -772,17 +888,30 @@ export default function HwpToPdf() {
 
               <button
                 onClick={startConvert}
-                disabled={busy || selected.length === 0 || !!blocked || versions === null}
-                title={blocked || (selected.length === 0 ? (held ? "한글 2007은 HWPX를 열 수 없습니다 — 2010 · 2022를 고르세요" : "변환할 파일을 체크하세요") : undefined)}
+                disabled={busy || selected.length === 0 || !!blocked || versions === null || !!rangeWhy}
+                title={
+                  blocked ||
+                  (selected.length === 0
+                    ? held
+                      ? "한글 2007은 HWPX를 열 수 없습니다 — 2010 · 2022를 고르세요"
+                      : "변환할 파일을 체크하세요"
+                    : rangeWhy
+                      ? `옵션의 변환 범위: ${rangeWhy}`
+                      : undefined)
+                }
                 className="shrink-0 mt-2 w-full bg-amber-500 hover:bg-amber-400 disabled:bg-fill-strong disabled:text-slate-500 disabled:shadow-none text-slate-900 font-bold py-2.5 rounded-xl shadow-lg shadow-amber-900/30 transition-all active:scale-95 no-drag"
               >
                 {selected.length === 0
                   ? held
                     ? "한글 2007은 HWPX를 변환할 수 없습니다"
                     : "변환할 파일을 체크하세요"
-                  : status === "done"
-                    ? "다시 변환"
-                    : "PDF 변환 시작"}
+                  : rangeWhy
+                    ? rangeWhy
+                    : status === "done"
+                      ? "다시 변환"
+                      : range
+                        ? `PDF 변환 시작 (쪽번호 ${range.text})`
+                        : "PDF 변환 시작"}
               </button>
             </>
           )}

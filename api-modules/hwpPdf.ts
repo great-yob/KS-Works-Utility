@@ -15,7 +15,8 @@ import fs from "fs";
  *   POST /api/hwp-pdf/run     — 변환 (NDJSON 스트리밍, 마지막에 complete 이벤트)
  *   POST /api/hwp-pdf/cancel  — 중단
  *
- * PDF는 원본 옆에 "이름.pdf"로 만든다(있으면 "이름 (1).pdf" — 덮어쓰지 않음).
+ * PDF는 원본 옆에 "이름.pdf"로 만든다(있으면 "이름 (1).pdf" — 덮어쓰지 않음). 변환할 쪽을 고르면
+ * 한글 인쇄의 '일부분'(쪽번호 기준)으로 그 쪽만 — "(3-5p) 이름.pdf" / "(3p) 이름.pdf".
  *
  * 취소는 강제 종료가 아니라 취소 표시 파일로 알린다: 워커가 인쇄 중인 것을 마무리하고, 바꿔 둔
  * Adobe PDF 트루타입 옵션과 PDF 경로 레지스트리를 스스로 되돌린 뒤 끝나게 하기 위해서다. 그래도
@@ -101,8 +102,9 @@ export const hwpPdfModule: ApiModule = {
 
     /**
      * POST /api/hwp-pdf/run
-     * Body: { files: string[], version: "2010"|"2007"|"2022", font: "auto"|"outline" }
-     * 응답: NDJSON — 워커 이벤트(engine, fontMode, hwpPid, pages, printing, printed, file, warn, error, done)를 그대로 흘리고
+     * Body: { files: string[], version: "2010"|"2007"|"2022", font: "auto"|"outline", range?: { from: number, to?: number } }
+     *       range = 변환할 쪽번호(한글 쪽번호 기준, to를 빼면 그 쪽만). 없으면 문서 전체.
+     * 응답: NDJSON — 워커 이벤트(engine, fontMode, hwpPid, pages, printing, printed, range, file, warn, error, done)를 그대로 흘리고
      *       마지막에 { event: "complete", outputDir, code, cancelled }
      */
     app.post("/api/hwp-pdf/run", (req, res) => {
@@ -119,12 +121,22 @@ export const hwpPdfModule: ApiModule = {
       }
       const version = ["2010", "2007", "2022"].includes(req.body?.version) ? req.body.version : "2010";
       const font = req.body?.font === "outline" ? "outline" : "auto";
+      let range: { from: number; to: number } | undefined;
+      if (req.body?.range) {
+        const page = (v: unknown) => (Number.isInteger(v) && (v as number) >= 1 ? (v as number) : NaN);
+        const from = page(req.body.range.from);
+        const to = req.body.range.to === undefined || req.body.range.to === null ? from : page(req.body.range.to);
+        if (Number.isNaN(from) || Number.isNaN(to) || to < from) {
+          return res.status(400).json({ error: "변환할 쪽번호가 올바르지 않습니다." });
+        }
+        range = { from, to };
+      }
       const outputDir = path.dirname(files[0]);
 
       const dir = makeWorkDir("pdf-run");
       const cancelFile = path.join(dir, "cancel");
       const jobPath = path.join(dir, "job.json");
-      fs.writeFileSync(jobPath, JSON.stringify({ files, version, font, cancelFile }), "utf-8");
+      fs.writeFileSync(jobPath, JSON.stringify({ files, version, font, cancelFile, range }), "utf-8");
 
       res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
       res.setHeader("Transfer-Encoding", "chunked");

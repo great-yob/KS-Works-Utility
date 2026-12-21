@@ -42,11 +42,14 @@ KS-AutoCover의 topdf.py(완성 표지 → PDF, 2026-11-30 ~ 12-02 한글 2010 +
     빈칸이 되므로, 그 값을 2010 순서로 바꾼 사본을 열어 인쇄합니다(hwpx_for_2010).
   * 진행은 NDJSON 이벤트로, 취소는 작업 폴더의 취소 표시 파일로 받습니다 — 강제 종료하면 인쇄 기본 설정을
     되돌릴 기회가 없습니다(서버는 한참 기다린 뒤에만 강제 종료).
+  * **변환할 쪽 선택**(job "range" = {"from", "to"}) — 한글 인쇄의 '일부분'(HPrint Range 4 + RangeCustom)
+    그대로라 **쪽번호**(새 번호로 시작이 반영된 번호) 기준이고, 같은 번호가 여러 곳이면 버전마다 고르는 쪽이
+    다릅니다(PAGE_RANGE 참고). PDF 이름은 `(3-5p) 이름.pdf` / `(3p) 이름.pdf`.
 
 명령:
   hwp_worker.exe --pdf-info <job.json>   {}                                         → pdfInfo
-  hwp_worker.exe --pdf      <job.json>   {"files", "version", "font", "cancelFile"}
-                                         → engine/fontMode/pages/printing/printed/stitching/stitch/file/done
+  hwp_worker.exe --pdf      <job.json>   {"files", "version", "font", "cancelFile", "range"?}
+                                         → engine/fontMode/pages/printing/printed/range/stitching/stitch/file/done
   hwp_worker.exe --pdf-cleanup <job.json> {"files"}  강제 종료 뒤 정리(트루타입 옵션 되돌림 + 예전 방식의 경로 항목) → cleanup
 """
 
@@ -96,6 +99,20 @@ POLL = 0.1
 PROGRESS_POLL = 0.25                    # 인쇄 중인 쪽 수를 알리는 간격
 SPOOL_DRAIN = 60                        # 인쇄가 끝난 뒤 대기열 작업이 PS 파일로 다 나갈 때까지(초)
 
+# 변환할 쪽 선택 = 한글 인쇄의 '일부분': HPrint Range 4 + RangeCustom("3-5" / "3"). 2026-12-21 실측(구역마다 쪽
+# 번호를 새로 시작하는 문서 — 표지부 1~4, 목차 i~ii, 본문 1~166):
+#   * 번호는 실제 몇 번째 쪽이 아니라 **쪽번호**(새 번호로 시작 반영). 거꾸로 준 "5-3"은 3~5, 문서 끝을 넘는
+#     "16-25"는 있는 쪽까지. 세 버전 같음. 커서 위치와 무관.
+#   * 같은 번호가 여러 곳이면 버전마다 다르다 — 2010·2007은 그 번호인 쪽 **모두**("3-5" → 표지부 3·4 + 본문
+#     3~5 = 5쪽), 2022는 **쪽번호가 찍힌 쪽만**("3-5" → 본문 3~5, "1" → 목차 i 하나: 번호를 감춘 장 간지·
+#     번호 매기기가 없는 표지 구역은 번호가 같아도 빠진다). 한글의 인쇄 창과 똑같이 하려고 그대로 둔다 —
+#     PDF 쪽 수가 입력한 쪽 수와 다르면 range 이벤트로 알린다.
+#   * 그 번호인 쪽이 없으면 한글은 Execute에 성공(True)을 돌려주고 **인쇄 작업도 PS도 만들지 않는다**
+#     (2010·2007 — 60초를 기다려도 없음) → EMPTY_GRACE 동안 새 작업도 PS도 없으면 쪽이 없는 것(end_job).
+#   * 쪽번호가 PageCount보다 큰 문서도 있으므로(장마다 나눈 원고: 101쪽부터) 쪽 수로 미리 거르지 않는다.
+PAGE_RANGE_CUSTOM = 4                   # HPrint Range: 0 = 문서 전체, 4 = 일부분(RangeCustom)
+EMPTY_GRACE = 3.0                       # 인쇄 호출이 돌아온 뒤 작업도 PS도 없으면 인쇄한 쪽이 없는 것(초)
+
 JOB_KEY = r"Software\Adobe\Acrobat Distiller\PrinterJobControl"
 SETTINGS_KEY = r"Software\Adobe\Acrobat Distiller\AdobePDFSettings"
 
@@ -144,17 +161,58 @@ class Result:
         self.pre = None             # 1차 변환에 쓴, 글자를 미리 바꾼 PS(ps_stitch.unxor — 2022 HFT) 또는 None
         self.tries = 0
         self.paper = None           # 첫 구역 용지 (폭, 높이) HWPUNIT — 만든 PDF의 판형 확인용
-        self.pages = 0              # 문서 쪽 수(한글 PageCount, 모르면 0)
+        self.pages = 0              # 문서 쪽 수(한글 PageCount, 모르면 0) — 쪽 선택이면 인쇄할(한 뒤엔 인쇄한) 쪽 수
         self.sent = -1              # 인쇄 대기열로 보낸 쪽 수(마지막으로 알린 값)
+        self.range_noted = False    # 쪽 선택: 입력과 다른 쪽 수를 알렸다(다시 인쇄해도 한 번만)
 
     @property
     def done(self) -> bool:
         return self.out is not None or bool(self.error)
 
 
-def pdf_path(src: str, taken: set) -> str:
-    """src 옆의 PDF 이름: `이름.pdf`, 있으면(또는 같은 묶음의 다른 파일이 골랐으면) `이름 (1).pdf` …"""
-    base = os.path.splitext(src)[0]
+def parse_range(value):
+    """job의 "range"({"from", "to"}) → (처음, 끝) 쪽번호, 없으면 None. 잘못된 값은 ValueError."""
+    if not value:
+        return None
+    first = int(value.get("from"))
+    last = int(value.get("to") or first)
+    if first < 1 or last < 1:
+        raise ValueError("쪽번호는 1 이상이어야 합니다")
+    return (first, last) if first <= last else (last, first)
+
+
+def range_text(page_range) -> str:
+    """사람이 읽는 쪽번호 범위: "3~5" / "3"."""
+    first, last = page_range
+    return str(first) if first == last else f"{first}~{last}"
+
+
+def range_prefix(page_range) -> str:
+    """쪽 선택 PDF 이름의 머리: "(3-5p) " / "(3p) ", 문서 전체면 ""."""
+    if not page_range:
+        return ""
+    first, last = page_range
+    return f"({first}p) " if first == last else f"({first}-{last}p) "
+
+
+def ps_pages(path: str):
+    """한글이 인쇄한 PS의 쪽 수 — Adobe PDF 드라이버가 끝에 쓰는 `%%Pages: N`(DSC 트레일러). 못 읽으면 None."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 4096))
+            tail = f.read()
+    except OSError:
+        return None
+    found = re.findall(rb"%%Pages:\s*(\d+)", tail)
+    return int(found[-1]) if found else None
+
+
+def pdf_path(src: str, taken: set, prefix: str = "") -> str:
+    """src 옆의 PDF 이름: `이름.pdf`, 있으면(또는 같은 묶음의 다른 파일이 골랐으면) `이름 (1).pdf` …
+    prefix는 이름 앞에 붙는다(쪽 선택: `(3-5p) 이름.pdf`)."""
+    folder, name = os.path.split(os.path.splitext(src)[0])
+    base = os.path.join(folder, prefix + name)
     path, n = base + ".pdf", 0
     while os.path.exists(path) or os.path.normcase(path) in taken:
         n += 1
@@ -1654,10 +1712,16 @@ class _Worker:
         r.paper = (page_w, page_h)
         self.batch.opened(self, r, _page_count(hwp))
 
+        page_range = self.batch.range
         pr = hwp.HParameterSet.HPrint
         hwp.HAction.GetDefault("Print", pr.HSet)
         pr.PrinterName = PRINTER
-        pr.Range = 0
+        if page_range:                                  # 한글 인쇄의 '일부분' — 쪽번호 기준(PAGE_RANGE 참고)
+            first, last = page_range
+            pr.Range = PAGE_RANGE_CUSTOM
+            pr.RangeCustom = str(first) if first == last else f"{first}-{last}"
+        else:
+            pr.Range = 0
         pr.NumCopy = 1
         # 파일로 인쇄(PostScript) — PDF는 _Distiller가 만든다. Adobe PDF 포트·PrinterJobControl을 거치지
         # 않으므로 사용자가 그사이 직접 하는 Adobe PDF 인쇄와 섞이지 않는다.
@@ -1677,11 +1741,19 @@ class _Worker:
             drained = self.batch.end_job(self, r)
         if not ok:
             raise PdfError("한글에서 인쇄하지 못했습니다")
+        printed = None
+        if page_range:
+            printed = ps_pages(r.ps) if drained else None
+            if drained is None or printed == 0:         # 그 쪽번호인 쪽이 없다 — 한글은 아무것도 인쇄하지 않음
+                r.pages = 0                             # opened가 알린 어림값(입력한 쪽 수)을 거둔다
+                emit("pages", index=r.index, pages=0)
+                hint = " (한글 2022는 쪽번호가 찍힌 쪽만)" if self.batch.engine.get("major") == 12 else ""
+                raise PdfError(f"쪽번호 {range_text(page_range)}인 쪽이 없습니다{hint}")
         if not drained:
             raise PdfError("인쇄 작업이 끝나지 않았습니다")
         if not os.path.isfile(r.ps) or os.path.getsize(r.ps) == 0:
             raise PdfError("한글이 인쇄 파일을 만들지 못했습니다")
-        self.batch.printed(self, r)
+        self.batch.printed(self, r, printed)
         self._busy()
         hwp.Clear(1)
 
@@ -1747,6 +1819,7 @@ class _Batch:
         self.taken_lock = threading.Lock()
         self.distiller = _Distiller(self)
         self.hft = False                        # convert_many가 정함(HftMode.on)
+        self.range = None                       # 변환할 쪽번호 (처음, 끝) — None이면 문서 전체(convert_many가 정함)
 
     # ── self.cv를 쥔 채로 ──
 
@@ -1890,13 +1963,27 @@ class _Batch:
     def opened(self, worker, r: Result, pages: int):
         with self.cv:
             self._check(worker)
+            if self.range:
+                # 인쇄할 쪽 수는 인쇄해 봐야 안다(같은 쪽번호가 여러 곳일 수 있음) — 그때까지는 입력한 쪽 수로
+                first, last = self.range
+                pages = min(last - first + 1, pages) if pages else last - first + 1
             r.pages = pages
             emit("pages", index=r.index, pages=pages)
 
-    def printed(self, worker, r: Result):
+    def printed(self, worker, r: Result, pages=None):
+        """한글이 인쇄를 마쳤다. pages = 쪽 선택일 때 실제로 인쇄한 쪽 수(PS의 %%Pages), 모르면 None."""
         with self.cv:
             self._check(worker)
             r.printed = self.dist_since = time.monotonic()
+            if self.range and pages:
+                first, last = self.range
+                asked = last - first + 1
+                if pages != asked and not r.range_noted:
+                    r.range_noted = True
+                    emit("range", index=r.index, pages=pages, asked=asked, text=range_text(self.range))
+                if pages != r.pages:
+                    r.pages = pages
+                    emit("pages", index=r.index, pages=pages)
             if r.pages and r.sent < r.pages:
                 r.sent = r.pages
                 emit("printing", index=r.index, page=r.pages, pages=r.pages)
@@ -1918,11 +2005,14 @@ class _Batch:
             r.sent = 0
             emit("printing", index=r.index, page=0, pages=r.pages)
 
-    def end_job(self, worker, r: Result) -> bool:
+    def end_job(self, worker, r: Result):
         """인쇄 호출이 돌아왔다 — PS 파일이 다 쓰일 때까지(ps_closed, 우리 대기열 작업도 끝남) 기다렸다가 인쇄
         차례를 놓는다(다음 문서가 용지 FORM을 바꾸기 전에). 다 쓰였으면 True. 끝나지 않으면 우리 작업만
-        대기열에서 지운다."""
-        until = time.monotonic() + SPOOL_DRAIN
+        대기열에서 지운다(False). 쪽 선택에서 한글이 아무것도 인쇄하지 않았으면 None — 그 쪽번호인 쪽이
+        없으면 한글은 성공을 돌려주고 작업을 만들지 않는다(PAGE_RANGE). 새 작업도 PS도 없을 때만 그렇게 본다:
+        작업이 잠깐 생겼다 끝났으면 PS가 남고, 사용자가 그사이 보낸 인쇄가 있으면 원래대로 기다린다."""
+        start = time.monotonic()
+        until = start + SPOOL_DRAIN
         while True:
             with self.cv:
                 self._check(worker)
@@ -1937,6 +2027,10 @@ class _Batch:
                         _delete_jobs({worker.job_id})
                     self._release_job()
                     return not queued and ps_closed(r.ps)
+                if (self.range and time.monotonic() - start > EMPTY_GRACE
+                        and not set(jobs) - worker.jobs_before and not os.path.exists(r.ps)):
+                    self._release_job()
+                    return None
             time.sleep(POLL)
 
     # ── 감시 (부른 스레드에서) ──
@@ -2014,7 +2108,8 @@ class _Batch:
                     self._release_job()
 
 
-def convert_many(files: list, engine: dict, cancel_file: str = "", hft: bool = False) -> list:
+def convert_many(files: list, engine: dict, cancel_file: str = "", hft: bool = False, page_range=None) -> list:
+    """page_range = 변환할 쪽번호 (처음, 끝) — 모든 문서에 같이, None이면 문서 전체."""
     results, seen, taken = [], set(), set()
     for f in files:
         src = os.path.abspath(str(f))
@@ -2038,7 +2133,7 @@ def convert_many(files: list, engine: dict, cancel_file: str = "", hft: bool = F
         results.append(r)
     for r in results:
         if not r.error:
-            r.target = pdf_path(r.src, taken)
+            r.target = pdf_path(r.src, taken, range_prefix(page_range))
     try:
         settings = pdf_settings()
     except Exception:
@@ -2046,6 +2141,7 @@ def convert_many(files: list, engine: dict, cancel_file: str = "", hft: bool = F
     work_dir = make_work_dir(cancel_file)
     batch = _Batch(results, engine, threading.Event(), cancel_file, settings, work_dir, taken)
     batch.hft = hft                             # 2022 HFT 빠른 방식이 켜짐 — 1차 변환 전에 글자를 바꾼다
+    batch.range = page_range
     try:
         batch.run()
     finally:
@@ -2073,6 +2169,11 @@ def run_pdf(job: dict) -> int:
     if not files:
         emit("error", error="변환할 문서가 없습니다")
         return 1
+    try:
+        page_range = parse_range(job.get("range"))
+    except (TypeError, ValueError, AttributeError):
+        emit("error", error="변환할 쪽번호가 올바르지 않습니다")
+        return 1
     version = str(job.get("version") or "2010")
     engine = next((v for v in hangul_versions() if v["id"] == version), None)
     if engine is None or not engine["installed"]:
@@ -2098,7 +2199,7 @@ def run_pdf(job: dict) -> int:
             with HftMode(engine["major"]) as hm:
                 if hm.message:
                     emit("warn", message=f"한글 2022 HFT 인쇄 방식을 바꾸지 못함 — 느리게 변환 ({hm.message})")
-                results = convert_many(files, engine, cancel_file, hft=hm.on)
+                results = convert_many(files, engine, cancel_file, hft=hm.on, page_range=page_range)
             if hm.restore_failed:
                 emit("warn", message="한글 2022 HFT 인쇄 설정을 원래대로 되돌리지 못함 — 다음 변환 때 되돌림")
     if fm.restore_failed:
