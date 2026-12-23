@@ -65,7 +65,7 @@ function broadcastSettings() {
 // #717171 for 'light' on a #808080 backdrop) — Proof Reader sets its DWM border per theme the same way.
 // backgroundColor only shows before the page paints: the app colour (dark one ×1.25, the page's brightness-125).
 type AppTheme = 'dark' | 'light';
-const WINDOW_BG: Record<AppTheme, string> = { dark: '#181C24', light: '#F6F7F9' };
+const WINDOW_BG: Record<AppTheme, string> = { dark: '#131417', light: '#E8EBEF' };
 function savedTheme(): AppTheme {
   return readSettings().theme === 'light' ? 'light' : 'dark';
 }

@@ -199,10 +199,10 @@ export function WidgetSettingsModal({ open, onClose }: { open: boolean; onClose:
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-sm no-drag"
+      className="ks-modal-bg fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-sm no-drag"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className="w-[480px] rounded-2xl border border-line-strong bg-raised shadow-2xl shadow-black/50">
+      <div className="ks-modal w-[480px] rounded-2xl border border-line-strong bg-raised">
         <div className="flex items-center justify-between px-6 pt-5 pb-4">
           <div className="flex items-center gap-2.5">
             <Dock className="w-5 h-5 text-blue-400" />

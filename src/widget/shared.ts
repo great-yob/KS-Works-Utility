@@ -96,11 +96,14 @@ export function dockWindowSize(n: number) {
   };
 }
 
-/** 패널 크기(확대 1 기준). 모듈 = 앱 모드의 본문 영역 그대로(1200×800에서 사이드바 208 · 헤더 56을 뺀 것). */
+/** 패널 크기(확대 1 기준). 모듈 = 앱 모드의 본문 영역 그대로(1200×800에서 사이드바 184 · 헤더 56을 뺀 것). */
 export const PANEL = {
-  module: { width: 992, height: 744 },
+  module: { width: 1016, height: 744 },
   settings: { width: 480, height: 740 },
 } as const;
+
+/** 앱으로 돌아갈 때 막대가 가라앉는 시간(index.css .ks-dock) — 메인 프로세스가 이만큼 기다렸다 독 창을 숨긴다 */
+export const DOCK_LEAVE_MS = 180;
 
 /** 막대와 패널 사이 */
 export const PANEL_GAP = 8;

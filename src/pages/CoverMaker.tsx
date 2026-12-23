@@ -3,6 +3,9 @@ import { Sliders, Terminal, UploadCloud, X, Hash } from "lucide-react";
 import { OpenFolderButton, StartButton } from "../components/ActionButtons";
 import { FileIcon } from "../components/AppIcons";
 import ResetButton from "../components/ResetButton";
+import { DropZone, Panel } from "../components/Panel";
+import { Segmented } from "../components/Options";
+import { tileIn } from "../fx";
 import LogView, { log, type LogEntry } from "../components/LogView";
 import Dropdown from "../components/Dropdown";
 import CoverBoard from "../components/CoverBoard";
@@ -113,6 +116,7 @@ function MakeButton({
   busyText = "만드는 중…",
   onClick,
   title,
+  calm,
 }: {
   text: string;
   done?: boolean;
@@ -122,19 +126,20 @@ function MakeButton({
   busyText?: string;
   onClick: () => void;
   title?: string;
+  calm?: boolean;
 }) {
   if (done && !disabled && !busy)
     return (
       <button
         onClick={onClick}
         title={title}
-        className="shrink-0 w-full py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 bg-cover-mint/[0.11] hover:bg-cover-mint/[0.17] border border-cover-mint/80 text-ink transition-all active:scale-95 no-drag"
+        className="shrink-0 w-full h-11 rounded-xl font-bold flex items-center justify-center gap-2 bg-cover-mint/[0.11] hover:bg-cover-mint/[0.17] border border-cover-mint/80 text-ink transition-all active:scale-95 no-drag"
       >
         <CopyGlyph className="w-[18px] h-[18px] text-ink" /> {doneText}
       </button>
     );
   return (
-    <StartButton onClick={onClick} disabled={disabled || busy} title={title}>
+    <StartButton onClick={onClick} disabled={disabled || busy} title={title} calm={calm}>
       {busy ? busyText : text}
     </StartButton>
   );
@@ -155,6 +160,8 @@ export default function CoverMaker() {
   const [making, setMaking] = useState<"" | "clipboard" | "beside">("");
   useReportBusy(making !== ""); // 독의 작업 중 점
   const [lastDir, setLastDir] = useState("");
+  /** 마지막으로 만든 표지(대상|책등|원본|원고) — 같은 것이면 버튼이 다시 눈을 끌지 않는다 */
+  const [made, setMade] = useState("");
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pagesRef = useRef<HTMLInputElement>(null);
@@ -321,6 +328,7 @@ export default function CoverMaker() {
       });
       const data = await res.json();
       if (!data.success) throw new Error(data.error || "표지를 만들지 못했습니다.");
+      setMade(`${target}|${key}|${attached}`);
       const what = `책등 ${spine}mm · ${pageW} × ${heightMm}`;
       if (target === "clipboard") {
         setCover({ key, copied: true });
@@ -471,14 +479,9 @@ export default function CoverMaker() {
   );
 
   return (
-    <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,7fr)] gap-4 flex-1 min-h-0 relative z-10">
+    <div className="ks-page grid grid-cols-[minmax(0,3fr)_minmax(0,7fr)] gap-3 flex-1 min-h-0 relative z-10">
       {/* ===== 옵션 ===== */}
-      <section className="bg-well border border-line rounded-2xl p-4 flex flex-col min-h-0">
-        <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-3 flex items-center gap-2 shrink-0">
-          <Sliders className="w-[18px] h-[18px] text-mod-400" /> 옵션
-          <ResetButton onClick={resetOptions} disabled={!info} title="옵션 초기화" />
-        </h3>
-
+      <Panel slot="options" icon={Sliders} title="옵션" right={<ResetButton onClick={resetOptions} disabled={!info} title="옵션 초기화" />}>
         <div className="flex flex-col gap-3.5">
           {field(
             "용지 종류",
@@ -506,42 +509,29 @@ export default function CoverMaker() {
           )}
           {field(
             "인쇄",
-            <div className="grid grid-cols-2 gap-2">
-              {[
-                { duplex: true, label: "양면" },
-                { duplex: false, label: "단면" },
-              ].map((o) => {
-                const on = choice.duplex === o.duplex;
-                return (
-                  <button
-                    key={o.label}
-                    onClick={() => changeChoice({ duplex: o.duplex })}
-                    disabled={!info}
-                    className={`h-11 rounded-xl border text-base transition-colors no-drag disabled:opacity-50 ${
-                      on
-                        ? "bg-ink/[0.12] border-ink/15 text-ink font-semibold"
-                        : "bg-fill border-transparent hover:bg-fill-strong text-slate-400"
-                    }`}
-                  >
-                    {o.label}
-                  </button>
-                );
-              })}
-            </div>
+            <Segmented
+              options={[
+                { value: true, label: "양면" },
+                { value: false, label: "단면" },
+              ]}
+              value={choice.duplex}
+              onChange={(duplex) => changeChoice({ duplex })}
+              disabled={!info}
+            />
           )}
         </div>
-      </section>
+      </Panel>
 
       {/* ===== Right: 표지 파일 / 결과 ===== */}
-      <div className="grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,2fr)_minmax(0,5fr)] gap-4 min-h-0 min-w-0">
-        <div className="grid grid-cols-2 gap-4 min-h-0">
+      <div className="grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,2fr)_minmax(0,5fr)] gap-3 min-h-0 min-w-0">
+        <div className="grid grid-cols-2 gap-3 min-h-0">
           {/* ----- 페이지수 입력 ----- */}
-          <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
-            <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-              <Hash className="w-[18px] h-[18px] text-mod-400" /> 페이지수 입력
-              <ResetButton onClick={() => setPagesText("")} disabled={!pagesText} title="페이지수 지우기" />
-            </h3>
-
+          <Panel
+            slot="pages"
+            icon={Hash}
+            title="페이지수 입력"
+            right={<ResetButton onClick={() => setPagesText("")} disabled={!pagesText} title="페이지수 지우기" />}
+          >
             <label
               className={`flex-1 min-h-0 flex items-center gap-3 px-3.5 rounded-xl border cursor-text transition-colors no-drag ${
                 overLimit
@@ -571,37 +561,33 @@ export default function CoverMaker() {
               </span>
             </label>
 
-            <div className="mt-2">
+            <div className="mt-2.5">
               <MakeButton
                 text="빈 표지 파일 생성"
                 done={!!cover?.copied}
                 doneText="생성 / 복사 완료"
                 disabled={!ready}
                 busy={making === "clipboard"}
+                calm={manuscriptOk || made === `clipboard|${key}|${attached}`}
                 onClick={() => make("clipboard")}
                 title={cover?.copied ? "다시 누르면 새로 생성해 복사합니다" : "작업 폴더에 만들어 클립보드에 올립니다 — 탐색기에서 Ctrl+V"}
               />
             </div>
-          </section>
+          </Panel>
 
           {/* ----- 원고 첨부 ----- */}
-          <section
-            onDragOver={handleDragOver}
-            onDragLeave={() => setDragActive(false)}
-            onDrop={handleDrop}
-            className={`bg-panel border rounded-2xl p-4 flex flex-col min-h-0 transition-colors ${
-              dragActive ? "border-mod-400/60 bg-mod-500/[0.06]" : "border-line"
-            }`}
+          <Panel
+            slot="files"
+            icon={UploadCloud}
+            title="원고 첨부"
+            drop={{ active: dragActive, onOver: handleDragOver, onLeave: () => setDragActive(false), onDrop: handleDrop }}
+            attached={attached}
+            right={<ResetButton onClick={detach} disabled={!attached || making === "beside"} title="첨부 파일 지우기" />}
           >
-            <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-              <UploadCloud className="w-[18px] h-[18px] text-mod-400" /> 원고 첨부
-              <ResetButton onClick={detach} disabled={!attached || making === "beside"} title="첨부 파일 지우기" />
-            </h3>
-
             <input type="file" accept=".hwp,.hwpx" ref={fileInputRef} onChange={handleFileChange} className="hidden" />
 
             {attached ? (
-              <div className="flex-1 min-h-0 flex items-center gap-3 px-3.5 rounded-xl border border-line-strong bg-shade/20">
+              <div key={attached} ref={tileIn} className="ks-tile flex-1 min-h-0">
                 <FileIcon kind="hwp" className="w-10 h-10 shrink-0" />
                 <div className="min-w-0 flex-1">
                   <div className="text-base font-semibold text-ink truncate" title={attached}>
@@ -634,40 +620,39 @@ export default function CoverMaker() {
                 </button>
               </div>
             ) : (
-              <div
+              <DropZone
+                kinds={["hwp"]}
+                title="HWP/HWPX 첨부"
+                sub="표지로 쓸 원고파일을 첨부하세요"
+                active={dragActive}
+                many={false}
+                row
                 onClick={() => fileInputRef.current?.click()}
-                className={`flex-1 min-h-0 border-2 border-dashed rounded-xl flex items-center gap-3 px-4 transition-all cursor-pointer no-drag ${
-                  dragActive ? "border-mod-400 bg-mod-500/10" : "border-line-strong hover:border-ink/20 hover:bg-ink/[0.03]"
-                }`}
-              >
-                <FileIcon kind="hwp" className="w-11 h-11 shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-ink text-sm font-medium">HWP/HWPX 첨부</p>
-                  <p className="text-slate-500 text-[13px] mt-0.5 truncate">표지로 쓸 원고파일을 첨부하세요</p>
-                </div>
-              </div>
+                className="flex-1 min-h-0"
+              />
             )}
 
-            <div className="mt-2">
+            <div className="mt-2.5">
               <MakeButton
                 text="1p 표지 파일 생성"
                 disabled={!ready || !manuscriptOk}
                 busy={making === "beside"}
+                calm={made === `beside|${key}|${attached}`}
                 busyText="원고 1쪽을 넣는 중…"
                 onClick={() => make("beside")}
                 title={spine === null ? "페이지수를 입력하세요(책등 포함)" : manuscriptHint()}
               />
             </div>
-          </section>
+          </Panel>
         </div>
 
         {/* ----- 진행 및 결과 ----- */}
-        <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
-          <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-            <Terminal className="w-[18px] h-[18px] text-mod-400" /> 진행 및 결과
-            <ResetButton onClick={resetResult} disabled={logs.length === 0 && !lastDir} title="결과 초기화" />
-          </h3>
-
+        <Panel
+          slot="result"
+          icon={Terminal}
+          title="진행 및 결과"
+          right={<ResetButton onClick={resetResult} disabled={logs.length === 0 && !lastDir} title="결과 초기화" />}
+        >
           <CoverBoard
             spine={spine !== null && !tooThick ? spine : null}
             pageW={pageW || 1}
@@ -678,11 +663,11 @@ export default function CoverMaker() {
           <LogView entries={logs} />
 
           {lastDir && (
-            <div className="flex gap-2 mt-3 shrink-0">
+            <div className="flex mt-2.5 shrink-0">
               <OpenFolderButton path={lastDir} />
             </div>
           )}
-        </section>
+        </Panel>
       </div>
     </div>
   );

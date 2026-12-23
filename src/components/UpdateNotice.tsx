@@ -82,8 +82,8 @@ export function UpdateModal({ u }: { u: UpdateState }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-sm no-drag">
-      <div className="w-[440px] rounded-2xl border border-line-strong bg-raised shadow-2xl shadow-black/50 p-6">
+    <div className="ks-modal-bg fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-sm no-drag">
+      <div className="ks-modal w-[440px] rounded-2xl border border-line-strong bg-raised p-6">
         {/* Title */}
         <div className="flex items-center gap-3 mb-4">
           <div
@@ -219,8 +219,8 @@ export function UpdatePill({ u }: { u: UpdateState }) {
       title={`v${u.info.version}`}
     >
       <div className="flex items-center gap-2 text-sm font-medium">
-        {ready ? <RefreshCw className="w-[18px] h-[18px]" /> : <Download className="w-4 h-4 animate-pulse" />}
-        <span>{ready ? "업데이트 — 재시작" : `업데이트 받는 중 ${dl ? dl.percent : 0}%`}</span>
+        {ready ? <RefreshCw className="w-4 h-4 shrink-0" /> : <Download className="w-4 h-4 shrink-0 animate-pulse" />}
+        <span className="whitespace-nowrap">{ready ? "업데이트 재시작" : `업데이트 ${dl ? dl.percent : 0}%`}</span>
       </div>
       {!ready && (
         <div className="h-1 mt-1.5 rounded-full bg-fill-strong overflow-hidden">

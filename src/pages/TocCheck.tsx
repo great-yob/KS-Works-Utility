@@ -7,13 +7,13 @@ import {
   AlertCircle,
   AlertTriangle,
   CheckCircle,
-  Check,
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
 import { CancelButton, StartButton } from "../components/ActionButtons";
 import ResetButton from "../components/ResetButton";
-import { FileIcon } from "../components/AppIcons";
+import { DropZone, Panel } from "../components/Panel";
+import { tileIn } from "../fx";
 import { Lane, Lanes, StepChecks } from "../components/RunProgress";
 import { useReportBusy } from "../widget/useWidget";
 import { readNdjson } from "../api";
@@ -331,7 +331,11 @@ export default function TocCheck() {
     const name = kind === "hwp" ? "HWP" : "PDF";
     const suggest = !v && pair?.kind === kind ? pair.path : "";
     return (
-      <div className={`flex items-center gap-2 rounded-lg px-2.5 py-1.5 min-h-0 min-w-0 overflow-hidden ${v ? "bg-fill" : "border border-dashed border-line-strong"}`}>
+      <div
+        key={v?.path || kind}
+        ref={v ? tileIn : undefined}
+        className={`flex items-center gap-2 px-3 py-1.5 min-h-0 min-w-0 overflow-hidden ${v ? "ks-tile !gap-2 !px-3" : "rounded-[11px] border border-dashed border-line-strong"}`}
+      >
         <span className={`shrink-0 w-9 text-[13px] font-bold ${v ? (kind === "hwp" ? "text-blue-400" : "text-red-400") : "text-slate-500"}`}>{name}</span>
         {v ? (
           <>
@@ -363,21 +367,6 @@ export default function TocCheck() {
     );
   };
 
-  /** 드롭 영역의 문서 아이콘 — 첨부하면 제 색과 ✓. */
-  const bigIcon = (kind: Kind) => {
-    const on = !!(kind === "hwp" ? hwp : pdf);
-    return (
-      <span className="relative">
-        <FileIcon kind={kind} className={`w-14 h-14 transition-opacity ${on || (!hwp && !pdf) ? "" : "opacity-35"}`} />
-        {on && (
-          <span className="absolute -right-0.5 -bottom-0.5 w-5 h-5 rounded-full bg-emerald-500 flex items-center justify-center">
-            <Check className="w-3.5 h-3.5 text-white" strokeWidth={3.5} />
-          </span>
-        )}
-      </span>
-    );
-  };
-
   const pill = (id: "all" | Finding["sev"], text: string, on: string, off: string) => (
     <button
       key={id}
@@ -389,14 +378,11 @@ export default function TocCheck() {
   );
 
   return (
-    <div className="grid grid-cols-[264px_minmax(0,1fr)] gap-4 flex-1 min-h-0 relative z-10">
+    <div className="ks-page grid grid-cols-[272px_minmax(0,1fr)] gap-3 flex-1 min-h-0 relative z-10">
       {/* ===== 왼쪽: 검토 방식 / 파일 첨부 ===== */}
-      <div className="grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-4 min-h-0 min-w-0">
-        <section className="bg-well border border-line rounded-2xl p-4">
-          <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-3 flex items-center gap-2">
-            <ListChecks className="w-[18px] h-[18px] text-mod-400" /> 검토 방식
-          </h3>
-          <div className="rounded-xl border px-3 py-2.5 bg-mod-500/20 border-mod-400/30 text-mod-300 shadow-md shadow-mod-500/15">
+      <div className="grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-3 min-h-0 min-w-0">
+        <Panel slot="options" icon={ListChecks} title="검토 방식">
+          <div className="ks-opt px-3 py-2.5" data-on="true">
             <span className="block text-base font-semibold">HWP + PDF</span>
             <span className="text-[13px] opacity-75">글자는 HWP로, 쪽번호는 PDF로</span>
           </div>
@@ -408,40 +394,33 @@ export default function TocCheck() {
               2. 100% 정확할 수 없습니다
             </span>
           </div>
-        </section>
+        </Panel>
 
-        <section
-          onDragOver={onDragOver}
-          onDragLeave={() => setDragActive(false)}
-          onDrop={onDrop}
-          className={`bg-panel border rounded-2xl p-4 flex flex-col min-h-0 transition-colors ${
-            dragActive ? "border-mod-400/60 bg-mod-500/[0.06]" : "border-line"
-          }`}
+        <Panel
+          slot="files"
+          icon={UploadCloud}
+          title="파일 첨부"
+          drop={{ active: dragActive, onOver: onDragOver, onLeave: () => setDragActive(false), onDrop }}
+          attached={Number(!!hwp) + Number(!!pdf)}
+          short
+          right={<ResetButton onClick={() => setSlots(null, null)} disabled={running} title="파일 초기화" />}
         >
-          <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-3 flex items-center gap-2 shrink-0">
-            <UploadCloud className="w-[18px] h-[18px] text-mod-400" /> 파일 첨부
-            <ResetButton
-              onClick={() => setSlots(null, null)}
-              disabled={running}
-              title="파일 초기화"
-            />
-          </h3>
           <input type="file" ref={input} onChange={onPick} accept=".hwp,.hwpx,.pdf" multiple className="hidden" />
-          <div
-            onClick={() => !running && input.current?.click()}
-            className={`shrink-0 h-[164px] border-2 border-dashed rounded-xl flex flex-col items-center justify-center gap-3 px-4 text-center transition-all no-drag ${
-              running ? "opacity-60" : "cursor-pointer"
-            } ${dragActive ? "border-mod-400 bg-mod-500/10" : "border-line-strong hover:border-ink/20 hover:bg-ink/[0.03]"}`}
-          >
-            <span className="flex items-center gap-4">
-              {bigIcon("hwp")}
-              {bigIcon("pdf")}
-            </span>
-            <p className="text-ink text-sm font-medium leading-6 break-keep">
-              인쇄 전 최종 hwp/pdf 파일을 <br />
-              모두 첨부해주세요
-            </p>
-          </div>
+          <DropZone
+            kinds={["hwp", "pdf"]}
+            title={
+              <>
+                인쇄 전 최종 hwp/pdf 파일을 <br />
+                모두 첨부해주세요
+              </>
+            }
+            active={dragActive}
+            many={false}
+            disabled={running}
+            marks={[!!hwp, !!pdf]}
+            onClick={() => input.current?.click()}
+            className="shrink-0 h-[150px]"
+          />
           {fileError && <p className="mt-2 shrink-0 text-[13px] text-red-300 break-keep">{fileError}</p>}
           <div className="mt-2 flex-1 min-h-0 grid grid-rows-2 gap-2">
             {slot("hwp")}
@@ -450,28 +429,30 @@ export default function TocCheck() {
           <StartButton
             onClick={start}
             disabled={running || !ready}
-            className="mt-2"
+            className="mt-2.5"
+            calm={!!result || cancelled}
           >
             {running ? "검토하는 중…" : ready ? (result ? "다시 검토" : "검토 시작") : hwp ? "PDF도 첨부해주세요" : pdf ? "HWP도 첨부해주세요" : "검토 시작"}
           </StartButton>
-        </section>
+        </Panel>
       </div>
 
       {/* ===== 오른쪽: 진행 및 결과 ===== */}
-      <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0 min-w-0">
-        <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-          <Terminal className="w-[18px] h-[18px] text-mod-400" /> 진행 및 결과
-          {running && (
-            <CancelButton
-              onClick={cancel}
-              cancelling={cancelling}
-            >
-              검토 취소
-            </CancelButton>
-          )}
-          <ResetButton onClick={resetResult} disabled={running} title="결과 초기화" className={running ? "" : "ml-auto"} />
-        </h3>
-
+      <Panel
+        slot="result"
+        icon={Terminal}
+        title="진행 및 결과"
+        right={
+          <>
+            {running && (
+              <CancelButton onClick={cancel} cancelling={cancelling}>
+                검토 취소
+              </CancelButton>
+            )}
+            <ResetButton onClick={resetResult} disabled={running} title="결과 초기화" />
+          </>
+        }
+      >
         {/* 진행 */}
         <div className="shrink-0 mb-3">
           <Lanes>
@@ -509,7 +490,7 @@ export default function TocCheck() {
         ))}
 
         {/* 정오표 */}
-        <div className="flex-1 min-h-0 flex flex-col bg-shade/30 border border-line rounded-xl overflow-hidden">
+        <div className="ks-well flex-1 min-h-0 flex flex-col overflow-hidden">
           {result && (rows.length > 0 || quiet.length > 0) && (
             <div className="shrink-0 px-3 py-1.5 border-b border-line bg-ink/[0.02]">
               <div className="flex items-center gap-2">
@@ -550,7 +531,7 @@ export default function TocCheck() {
                   <col />
                   <col className="w-[118px]" />
                 </colgroup>
-                <thead className="sticky top-0 z-10 bg-panel text-[13px] text-slate-400 text-left">
+                <thead className="sticky top-0 z-10 bg-well text-[13px] text-slate-400 text-left">
                   <tr className="border-b border-line">
                     <th className="px-2 py-1.5 pl-[11px] font-semibold">위치</th>
                     <th className="px-2 py-1.5 font-semibold">
@@ -583,7 +564,7 @@ export default function TocCheck() {
             )}
           </div>
         </div>
-      </section>
+      </Panel>
     </div>
   );
 }

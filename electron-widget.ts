@@ -1,6 +1,7 @@
-import { app, BrowserWindow, ipcMain, powerMonitor, screen, type Rectangle } from 'electron';
+import { app, BrowserWindow, ipcMain, powerMonitor, screen, systemPreferences, type Rectangle } from 'electron';
 import {
   DOCK,
+  DOCK_LEAVE_MS,
   PANEL,
   PANEL_GAP,
   dockWindowSize,
@@ -79,7 +80,7 @@ export function setupWidget(d: Deps) {
   };
 
   // ---- 화면 크기 지키기 ----------------------------------------------------------------------
-  // 화면(페이지)은 설계 크기(앱 1200×800, 패널 992×744 × 확대)에서만 줄바꿈이 맞다. 그런데 Windows는 이 창
+  // 화면(페이지)은 설계 크기(앱 1200×800, 패널 1016×744 × 확대)에서만 줄바꿈이 맞다. 그런데 Windows는 이 창
   // (테두리 없음 + 불투명 → 보이지 않는 8px 크기 조절 테두리)을 여러 경로에서 창 크기 기준으로 다시 놓아
   // 화면이 16×8씩 줄어든다: 처음 만들 때, 최소화→복원(1200×800 → 1184×792 → 1168×784, 측정), 그리고
   // v1.4.9 설치본에서 경로를 모르는 또 하나(측정: 창 1200×800 · 화면 1184×792). 경로마다 막던 것을 그만두고
@@ -99,6 +100,7 @@ export function setupWidget(d: Deps) {
   let lastPlace = 0;
   const keepSize = () => {
     if (main.isDestroyed() || main.isMinimized() || !main.isVisible()) return;
+    if (fx) return keepSizeSoon(); // 움직이는 중에는 자리를 건드리지 않고, 끝난 뒤에 본다
     const t = target();
     if (!t) return;
     let cb = main.getContentBounds();
@@ -170,7 +172,7 @@ export function setupWidget(d: Deps) {
     const cb = main.getContentBounds();
     if (Math.abs(main.webContents.getZoomFactor() - zoom) > 0.001) main.webContents.setZoomFactor(zoom);
     else if (cb.width === bounds.width && cb.height === bounds.height) {
-      // 크기가 그대로면 옮기기만(끄는 동안 초당 수십 번) — setPosition은 크기를 건드리지 않는다
+      // 크기가 그대로면 옮기기만(끄는 동안 초당 수십 번 — 그동안은 크기 고정이 풀려 있다, 아래 dock 'move')
       if (cb.x !== bounds.x || cb.y !== bounds.y) {
         const wb = main.getBounds();
         main.setPosition(bounds.x - (cb.x - wb.x), bounds.y - (cb.y - wb.y));
@@ -180,16 +182,76 @@ export function setupWidget(d: Deps) {
     placeExact(main, bounds);
   };
 
+  // ---- 창이 나타나고 사라지는 효과 ------------------------------------------------------------
+  // 창 자체의 투명도(setOpacity)와 세로 자리만 움직인다 — 크기를 움직이면 페이지가 매번 다시 배치된다.
+  // 한 번에 하나만: 새 효과는 앞 효과를 지금 투명도에서 이어받는다(여는 중에 접어도 튀지 않게).
+  let fx: { timer: NodeJS.Timeout; settle: () => void } | null = null;
+  let level = 1; // 지금 투명도(0~1)
+  const setLevel = (v: number) => {
+    level = v;
+    if (!main.isDestroyed()) main.setOpacity(v);
+  };
+  /** 도는 효과를 멈추고 창을 제자리에 둔다(투명도는 그대로). 뒤처리(done)는 부르지 않는다. */
+  const stopFx = () => {
+    if (!fx) return;
+    clearInterval(fx.timer);
+    fx.settle();
+    fx = null;
+  };
+  /** 투명도를 to까지, 세로로 rise px 아래에서 올라오며(나타남) 또는 아래로 내려가며(사라짐 → 숨긴다). */
+  const fade = (to: 0 | 1, ms: number, rise: number, done?: () => void) => {
+    stopFx();
+    const from = level;
+    const home = main.getPosition();
+    // 크기 고정(resizable: false) 창은 setPosition 한 번마다 테두리만큼(16×8) 줄어든다 — 효과가 도는 동안 창이 눈에
+    // 보이게 작아지다 끝에 튀었다(화면을 찍어 확인). 도는 동안만 풀어 두면 크기가 그대로다(placeExact와 같은 까닭).
+    main.setResizable(true);
+    const settle = () => {
+      if (main.isDestroyed()) return;
+      main.setPosition(home[0], home[1]);
+      main.setResizable(false);
+    };
+    if (!systemPreferences.getAnimationSettings().shouldRenderRichAnimation) ms = 0; // Windows의 '애니메이션 효과' 끔
+    const t0 = Date.now();
+    let lastDy = 0;
+    const step = () => {
+      if (main.isDestroyed()) { stopFx(); return; }
+      const t = ms ? Math.min(1, (Date.now() - t0) / ms) : 1;
+      const k = to ? 1 - (1 - t) ** 3 : t * t; // 나타날 때는 빠르게 와서 멎고, 사라질 때는 점점 빨리
+      setLevel(from + (to - from) * k);
+      const dy = Math.round(rise * (to ? 1 - k : k));
+      if (dy !== lastDy) main.setPosition(home[0], home[1] + dy);
+      lastDy = dy;
+      if (t < 1) return;
+      if (fx) clearInterval(fx.timer);
+      fx = null;
+      if (!to) main.hide();
+      settle(); // done보다 먼저 — done이 창을 새 자리(설정 패널 등)에 놓으면 그 자리가 남아야 한다
+      done?.();
+    };
+    fx = { timer: setInterval(step, 8), settle };
+    step();
+  };
+  /** 옅어지며 숨는다. 안 보이면 바로 다음으로. */
+  const vanish = (ms: number, then?: () => void) => {
+    if (main.isVisible()) return fade(0, ms, 12, then);
+    stopFx();
+    then?.();
+  };
+
   // 화면이 새 상태로 그려진 뒤에 보인다(앞 패널이 번쩍이지 않게) — 'widget:rendered'가 안 오면 0.4초 뒤에.
   const reveal = () => {
     waitingRender = false;
     clearTimeout(renderTimer);
     if (main.isDestroyed()) return;
     if (state.mode === 'app' || state.panel) {
+      const appearing = !main.isVisible() || level < 1; // 모듈 → 모듈(이미 보임)은 페이지 안의 전환 효과만
+      if (!main.isVisible()) setLevel(0);
       main.show();
       // 한 번도 보인 적 없는 창에 건 '항상 위'는 show에서 풀린다(측정: 위젯 모드로 시작한 뒤 첫 패널) — 보인 뒤에 다시.
       if (state.mode === 'widget') main.setAlwaysOnTop(config().pinned);
       main.focus();
+      if (appearing) fade(1, state.mode === 'app' ? 240 : 210, 16);
     }
   };
   const showWhenRendered = () => {
@@ -240,8 +302,19 @@ export function setupWidget(d: Deps) {
       if (dock && !dock.isDestroyed() && !interactive) dock.setIgnoreMouseEvents(true, { forward: true });
     });
     // 끄는 동안 패널이 따라온다(자리는 dragEnd에서 기억).
+    let moveTimer: NodeJS.Timeout | undefined;
     dock.on('move', () => {
-      if (state.mode === 'widget' && state.panel && main.isVisible()) placePanel();
+      if (state.mode !== 'widget' || !state.panel || !main.isVisible()) return;
+      stopFx();
+      setLevel(1);
+      // 크기 고정 창은 setPosition마다 16×8 줄고 keepSize가 되돌려, 끄는 내내 두 크기를 오가며 떨렸다
+      // (측정: 1.5초에 183번) — 움직이는 동안만 풀어 둔다. 도는 효과가 있으면 그 settle이 다시 잠근다.
+      main.setResizable(true);
+      clearTimeout(moveTimer);
+      moveTimer = setTimeout(() => {
+        if (!fx && !main.isDestroyed()) main.setResizable(false);
+      }, 150);
+      placePanel();
     });
     dock.on('blur', () => dragEnd());
     // Alt+F4 등으로 독을 닫으면 앱을 끈다(위젯 모드에서 독이 곧 앱이므로).
@@ -328,11 +401,14 @@ export function setupWidget(d: Deps) {
     const cb = main.getContentBounds();
     appPos = { x: cb.x, y: cb.y };
     state = { mode: 'widget', panel: null };
-    main.hide();
-    main.setSkipTaskbar(true); // 작업 표시줄 아이콘은 앱 모드에서만
     d.writeSettings({ mode: 'widget' });
-    showDock();
-    sendState();
+    // 앱 창이 내려앉으며 사라진 뒤 독이 떠오른다. 페이지에는 숨긴 뒤에 알린다(헤더가 먼저 없어지지 않게).
+    vanish(170, () => {
+      if (state.mode !== 'widget') return;
+      main.setSkipTaskbar(true); // 작업 표시줄 아이콘은 앱 모드에서만
+      showDock();
+      sendState();
+    });
   };
 
   // 앱으로 돌아갈 때 앱 창은 독이 있는 모니터에 연다: 위젯으로 들어가기 전 자리가 같은 모니터면 그 자리,
@@ -360,31 +436,48 @@ export function setupWidget(d: Deps) {
     state = { mode: 'app', panel: null };
     dragEnd();
     setInteractive(false);
-    dock?.hide();
-    main.hide();
-    main.setAlwaysOnTop(false);
-    main.setSkipTaskbar(false);
-    main.webContents.setZoomFactor(d.appZoom);
-    placeExact(main, appBounds);
     d.writeSettings({ mode: 'app' });
-    sendState();
-    showWhenRendered();
+    // 독은 스스로 가라앉고(Dock.tsx) 패널은 옅어진다 → 그다음 앱 창이 떠오른다
+    if (dock && !dock.isDestroyed()) dock.webContents.send('widget:state', state);
+    const left = Date.now() + DOCK_LEAVE_MS;
+    vanish(130, () => setTimeout(() => {
+      if (state.mode !== 'app' || main.isDestroyed()) return;
+      dock?.hide();
+      main.setAlwaysOnTop(false);
+      main.setSkipTaskbar(false);
+      main.webContents.setZoomFactor(d.appZoom);
+      placeExact(main, appBounds);
+      sendState();
+      showWhenRendered();
+    }, Math.max(0, left - Date.now())));
   };
 
   const openPanel = (panel: WidgetPanel) => {
     if (state.mode !== 'widget' || !panel) return;
     if (state.panel === panel && main.isVisible()) return fold(); // 같은 아이콘을 다시 누르면 접는다
+    const swap = main.isVisible() && !!state.panel && (state.panel === 'settings') !== (panel === 'settings');
     state = { mode: 'widget', panel };
-    placePanel();
-    main.setAlwaysOnTop(config().pinned);
-    sendState();
-    showWhenRendered();
+    const show = () => {
+      if (state.panel !== panel) return; // 그사이 다른 것을 눌렀다
+      placePanel();
+      main.setAlwaysOnTop(config().pinned);
+      sendState();
+      showWhenRendered();
+    };
+    // 모듈 ↔ 설정은 창 크기가 다르다 — 옅어진 사이에 크기를 바꾼다
+    if (swap) vanish(90, show);
+    else {
+      stopFx(); // 접히는 중이었으면 멈추고 지금 투명도에서 다시 나타난다
+      show();
+    }
   };
 
   const fold = () => {
     if (state.mode !== 'widget') return;
     state = { mode: 'widget', panel: null };
-    main.hide();
+    waitingRender = false;
+    clearTimeout(renderTimer);
+    vanish(140);
     sendState();
   };
 

@@ -80,7 +80,7 @@ export default function CoverBoard({
   const has = spine !== null;
   return (
     <div className="shrink-0 mb-2">
-      <div className="rounded-[14px] bg-shade/50 border border-line-strong px-5 py-4 flex items-center gap-6">
+      <div className="ks-well px-5 py-4 flex items-center gap-6">
         {/* 책등 폭 */}
         <div className="shrink-0 w-[150px]">
           <img src={spineIcon} alt="" draggable={false} className={`w-9 h-9 mb-1 ${has ? "" : "opacity-45"}`} />

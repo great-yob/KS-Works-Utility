@@ -3,6 +3,9 @@ import { UploadCloud, Settings, Sliders, Terminal, AlertCircle, CheckCircle } fr
 import { OpenFolderButton, StartButton } from "../components/ActionButtons";
 import { FileIcon } from "../components/AppIcons";
 import ResetButton from "../components/ResetButton";
+import { DropZone, GroupTitle, Panel } from "../components/Panel";
+import { OptionCard } from "../components/Options";
+import { tileIn } from "../fx";
 import LogView, { log, type LogEntry } from "../components/LogView";
 import { useReportBusy } from "../widget/useWidget";
 import { readNdjson } from "../api";
@@ -50,12 +53,6 @@ export default function ImageConverter() {
     e.preventDefault();
     e.stopPropagation();
     if (!dragActive) setDragActive(true);
-  };
-
-  const handleDragLeave = (e: DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragActive(false);
   };
 
   const handleDrop = (e: DragEvent) => {
@@ -204,94 +201,75 @@ export default function ImageConverter() {
   const C = 2 * Math.PI * R;
 
   return (
-    <div className="grid grid-cols-[3fr_7fr] gap-4 flex-1 min-h-0 relative z-10">
+    <div className="ks-page grid grid-cols-[minmax(0,3fr)_minmax(0,7fr)] gap-3 flex-1 min-h-0 relative z-10">
 
       {/* ===== 옵션 ===== */}
-      <section className="bg-well border border-line rounded-2xl p-4 flex flex-col min-h-0">
-        <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-3 flex items-center gap-2 shrink-0">
-          <Sliders className="w-[18px] h-[18px] text-mod-400" /> 옵션
-          <ResetButton onClick={resetOptions} disabled={busy} title="옵션 초기화" />
-          </h3>
-
-        <div className="flex-1 overflow-auto terminal-scroll pr-1 -mr-1 space-y-5">
+      <Panel slot="options" icon={Sliders} title="옵션" right={<ResetButton onClick={resetOptions} disabled={busy} title="옵션 초기화" />}>
+        <div className="flex-1 overflow-auto terminal-scroll pr-1 -mr-1">
           {/* 출력 DPI */}
           <div>
-            <div className="grid grid-cols-1 gap-1.5">
+            <div className="grid grid-cols-1 gap-2">
               {DPI_OPTIONS.map((option) => (
-                <button
+                <OptionCard
                   key={option.id}
+                  line
+                  on={dpi === option.id}
                   onClick={() => setDpi(option.id)}
                   disabled={busy}
-                  className={`px-3 py-2 rounded-lg border transition-all flex items-center justify-between gap-2 no-drag disabled:opacity-50 ${dpi === option.id
-                      ? "bg-mod-500/20 border-mod-400/30 text-mod-400 font-semibold shadow-md shadow-mod-500/15"
-                      : "bg-fill border-transparent hover:bg-fill-strong text-slate-300 font-medium"
-                    }`}
-                >
-                  <span className="text-base">{option.label}</span>
-                  <span className="text-[13px] opacity-60">{option.badge}</span>
-                </button>
+                  label={option.label}
+                  desc={option.badge}
+                />
               ))}
             </div>
 
-            <div className="mt-3 flex items-center gap-3">
-              <button
-                onClick={() => setUppercase(!uppercase)}
-                disabled={busy}
-                className={`w-12 h-6 rounded-full p-1 transition-colors no-drag shrink-0 ${uppercase ? "bg-mod-500" : "bg-slate-700 light:bg-line-strong"}`}
-              >
-                <div className={`w-4 h-4 bg-white rounded-full shadow-md transition-transform ${uppercase ? "translate-x-6" : "translate-x-0"}`} />
-              </button>
-              <span className="text-sm text-slate-300">대문자(.JPEG)로 저장</span>
-            </div>
+            <button
+              role="switch"
+              aria-checked={uppercase}
+              onClick={() => setUppercase(!uppercase)}
+              disabled={busy}
+              className="mt-3 px-1 flex items-center gap-2.5 text-sm text-slate-300 no-drag disabled:opacity-50"
+            >
+              <span className="ks-switch" data-on={uppercase} /> 대문자(.JPEG)로 저장
+            </button>
           </div>
 
           {/* 포함시킬 파일 옵션 */}
           <div>
-            <p className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2">
-              <Settings className="w-4 h-4 text-mod-400" /> 포함시킬 파일
-            </p>
-            <div className="flex flex-col gap-2">
+            <GroupTitle icon={Settings}>포함시킬 파일</GroupTitle>
+            <div className="flex flex-col gap-2.5 px-1">
               <label className="flex items-center gap-2 text-slate-300 text-base cursor-pointer no-drag">
-                <input type="checkbox" checked={options.jpg} onChange={e => setOptions({ ...options, jpg: e.target.checked })} className="accent-mod-500" />
+                <input type="checkbox" checked={options.jpg} onChange={e => setOptions({ ...options, jpg: e.target.checked })} className="ks-box" />
                 jpg/jpeg 포함
               </label>
               <label className="flex items-center gap-2 text-slate-300 text-base cursor-pointer no-drag">
-                <input type="checkbox" checked={options.bmp} onChange={e => setOptions({ ...options, bmp: e.target.checked })} className="accent-mod-500" />
+                <input type="checkbox" checked={options.bmp} onChange={e => setOptions({ ...options, bmp: e.target.checked })} className="ks-box" />
                 bmp 포함
               </label>
               <label className="flex items-center gap-2 text-slate-300 text-base cursor-pointer no-drag">
-                <input type="checkbox" checked={options.emf} onChange={e => setOptions({ ...options, emf: e.target.checked })} className="accent-mod-500" />
+                <input type="checkbox" checked={options.emf} onChange={e => setOptions({ ...options, emf: e.target.checked })} className="ks-box" />
                 emf 포함
               </label>
             </div>
           </div>
         </div>
 
-      </section>
+      </Panel>
 
       {/* ===== Right: 파일(2) / 결과(3) ===== */}
-      <div className="grid grid-rows-[minmax(0,2fr)_minmax(0,5fr)] gap-4 min-h-0">
+      <div className="grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,2fr)_minmax(0,5fr)] gap-3 min-h-0 min-w-0">
 
         {/* ----- 파일 / 폴더 ----- */}
-        <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
-          <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-            <UploadCloud className="w-[18px] h-[18px] text-mod-400" /> 파일 / 폴더
-            <ResetButton onClick={resetFiles} disabled={busy} title="파일 초기화" />
-          </h3>
-
+        <Panel
+          slot="files"
+          icon={UploadCloud}
+          title="파일 / 폴더"
+          drop={fileState.files.length === 0 ? { active: dragActive, onOver: handleDragOver, onLeave: () => setDragActive(false), onDrop: handleDrop } : undefined}
+          attached={fileState.totalCount}
+          right={<ResetButton onClick={resetFiles} disabled={busy} title="파일 초기화" />}
+        >
           <div className="flex-1 flex flex-col min-h-0">
             {fileState.files.length === 0 ? (
-              <div
-                id="dropzone"
-                onDragOver={handleDragOver}
-                onDragLeave={handleDragLeave}
-                onDrop={handleDrop}
-                onClick={() => fileInputRef.current?.click()}
-                className={`flex-1 min-h-[70px] border-2 border-dashed rounded-2xl flex flex-col items-center justify-center text-center px-3 transition-all cursor-pointer no-drag ${dragActive
-                    ? "border-mod-400 bg-mod-500/10"
-                    : "border-line-strong hover:border-ink/20 hover:bg-ink/[0.03]"
-                  }`}
-              >
+              <>
                 <input
                   id="file-input"
                   type="file"
@@ -302,20 +280,25 @@ export default function ImageConverter() {
                   webkitdirectory="true"
                   className="hidden"
                 />
-                <FileIcon kind="pic" className="w-12 h-12 mb-1.5" />
-                <p className="text-ink text-sm font-medium">폴더/파일 첨부</p>
-                <p className="text-slate-500 text-[13px] mt-0.5">PNG · GIF · TIFF · SVG · WMF · WEBP 등</p>
-              </div>
+                <DropZone
+                  kinds={["pic"]}
+                  title="폴더/파일 첨부"
+                  sub="PNG · GIF · TIFF · SVG · WMF · WEBP 등"
+                  active={dragActive}
+                  onClick={() => fileInputRef.current?.click()}
+                />
+              </>
             ) : (
-              <div className="flex-1 flex flex-col gap-2 min-h-0 justify-center">
-                <div className="bg-emerald-500/5 border border-emerald-500/40 rounded-xl p-2.5 text-center">
-                  <div className="flex items-center justify-center gap-1.5 text-emerald-400 font-bold text-base">
-                    <CheckCircle className="w-4 h-4" /> {fileState.totalCount}개 준비
-                  </div>
-                  <div className="text-slate-400 text-[13px] mt-1 flex flex-wrap justify-center gap-x-2 gap-y-0.5">
-                    {Object.entries(fileState.extCounts || {}).map(([ext, count]) => (
-                      <span key={ext}>{ext.replace(".", "")}:{count}</span>
-                    ))}
+              <div className="flex-1 flex flex-col gap-2.5 min-h-0 justify-center">
+                <div ref={tileIn} className="ks-tile flex-1 min-h-0">
+                  <FileIcon kind="pic" className="w-10 h-10 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-ink text-base font-semibold">{fileState.totalCount}개 준비</p>
+                    <p className="text-slate-400 text-[13px] truncate">
+                      {Object.entries(fileState.extCounts || {})
+                        .map(([ext, count]) => `${ext.replace(".", "")} ${count}`)
+                        .join(" · ")}
+                    </p>
                   </div>
                 </div>
                 {fileState.status === "selected" && (
@@ -337,15 +320,15 @@ export default function ImageConverter() {
             )}
           </div>
 
-        </section>
+        </Panel>
 
         {/* ----- 진행 및 결과 ----- */}
-        <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
-          <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-            <Terminal className="w-[18px] h-[18px] text-mod-400" /> 진행 및 결과
-            <ResetButton onClick={resetResult} disabled={busy} title="결과 초기화" />
-          </h3>
-
+        <Panel
+          slot="result"
+          icon={Terminal}
+          title="진행 및 결과"
+          right={<ResetButton onClick={resetResult} disabled={busy} title="결과 초기화" />}
+        >
           {/* status block (compact) */}
           <div className="shrink-0 mb-3 flex items-center justify-center min-h-[56px]">
             {fileState.status === "converting" && (
@@ -391,12 +374,12 @@ export default function ImageConverter() {
           <LogView entries={fileState.logs || []} />
 
           {/* actions */}
-          <div className="flex gap-2 mt-3 shrink-0">
-            {fileState.status === "success" && fileState.outputDir && (
+          {fileState.status === "success" && fileState.outputDir && (
+            <div className="flex mt-2.5 shrink-0">
               <OpenFolderButton path={fileState.outputDir} />
-            )}
-          </div>
-        </section>
+            </div>
+          )}
+        </Panel>
 
       </div>
     </div>

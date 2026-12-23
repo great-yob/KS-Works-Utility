@@ -95,9 +95,8 @@ export default function Dropdown({
         title={title}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className={`w-full h-11 px-3 flex items-center gap-2.5 rounded-xl border text-left transition-colors no-drag disabled:opacity-50 disabled:cursor-not-allowed ${
-          open ? "bg-blue-400/15 border-blue-400/40" : "bg-fill border-line hover:bg-fill-strong"
-        }`}
+        data-on={open}
+        className="ks-opt w-full h-11 px-3 flex items-center gap-2.5 text-left no-drag disabled:opacity-50 disabled:cursor-not-allowed"
       >
         <img src={icon} alt="" className="w-6 h-6 shrink-0" draggable={false} />
         <span className="min-w-0 flex-1 truncate">
@@ -113,7 +112,7 @@ export default function Dropdown({
         <div
           ref={listRef}
           role="listbox"
-          className="absolute z-40 left-0 right-0 top-full mt-1 p-1 max-h-72 overflow-auto terminal-scroll rounded-xl bg-menu border border-line-strong shadow-2xl shadow-black/60"
+          className="ks-menu-in absolute z-40 left-0 right-0 top-full mt-1.5 p-1 max-h-72 overflow-auto terminal-scroll rounded-xl bg-menu border border-line-strong shadow-[var(--sh-pop)]"
         >
           {options.map((o, i) => {
             const selected = i === value;
@@ -129,7 +128,7 @@ export default function Dropdown({
                   i === hover ? "bg-fill-strong" : ""
                 }`}
               >
-                <span className="w-4 shrink-0">{selected && <Check className="w-4 h-4 text-blue-300" strokeWidth={3} />}</span>
+                <span className="w-4 shrink-0">{selected && <Check className="w-4 h-4 text-mod-400" strokeWidth={3} />}</span>
                 <span className={`shrink-0 ${selected ? "text-ink font-semibold" : "text-slate-200"}`}>{o.label}</span>
                 {o.note && <span className="shrink-0 text-slate-500 text-[13px]">{o.note}</span>}
                 {o.hint && <span className="ml-auto pl-3 truncate text-slate-500 text-[13px] tabular-nums">{o.hint}</span>}

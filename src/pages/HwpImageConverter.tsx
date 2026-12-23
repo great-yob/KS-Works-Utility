@@ -1,7 +1,11 @@
 import React, { useState, useRef, DragEvent } from "react";
-import { UploadCloud, Sliders, Terminal, Puzzle, Check, X, ArrowDownAZ, Plus } from "lucide-react";
+import { UploadCloud, Sliders, Terminal, Puzzle, X } from "lucide-react";
 import { CancelButton, OpenFolderButton, StartButton } from "../components/ActionButtons";
 import { FileIcon } from "../components/AppIcons";
+import FileList from "../components/FileList";
+import { DropZone, GroupTitle, Panel } from "../components/Panel";
+import { OptionCard } from "../components/Options";
+import { rowIn } from "../fx";
 import ResetButton from "../components/ResetButton";
 import LogView, { log, CHIP_BASE, type LogEntry } from "../components/LogView";
 import { Lane, Lanes, RunRing, StepChecks } from "../components/RunProgress";
@@ -165,44 +169,6 @@ function scanLine(images: ImageInfo[], targets: number, cellFills = 0): LogEntry
     .join(" · ");
   const cells = cellFills > 0 ? ` · 셀 배경 그림 ${cellFills}개` : "";
   return log("스캔", `그림 ${images.length}개 (${summary}) → 변환 대상 ${targets}개${cells}`);
-}
-
-/** 추가 기능 체크 상자 한 개(링크 걸기 · 셀 배경그림 꺼내기). */
-function ExtraToggle(props: {
-  checked: boolean;
-  onToggle: () => void;
-  disabled: boolean;
-  label: string;
-  desc: string;
-  title: string;
-}) {
-  const { checked, onToggle, disabled, label, desc, title } = props;
-  return (
-    <button
-      role="checkbox"
-      aria-checked={checked}
-      onClick={onToggle}
-      disabled={disabled}
-      title={title}
-      className={`w-full px-3 py-2.5 rounded-xl border transition-all flex items-center gap-2.5 text-left no-drag disabled:opacity-50 ${
-        checked
-          ? "bg-mod-500/20 border-mod-400/30 text-mod-400 font-semibold shadow-md shadow-mod-500/15"
-          : "bg-fill border-transparent hover:bg-fill-strong text-slate-300 font-medium"
-      }`}
-    >
-      <span
-        className={`w-5 h-5 shrink-0 rounded-md border-2 flex items-center justify-center ${
-          checked ? "bg-mod-400 border-mod-400" : "border-ink/25"
-        }`}
-      >
-        {checked && <Check className="w-4 h-4 text-slate-900" strokeWidth={3} />}
-      </span>
-      <span className="min-w-0">
-        <span className="block text-base">{label}</span>
-        <span className="text-[13px] opacity-70">{desc}</span>
-      </span>
-    </button>
-  );
 }
 
 /* ─────────────── 컴포넌트 ─────────────── */
@@ -620,40 +586,29 @@ export default function HwpImageConverter() {
           : 0;
 
   return (
-    <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,7fr)] gap-4 flex-1 min-h-0 relative z-10">
+    <div className="ks-page grid grid-cols-[minmax(0,3fr)_minmax(0,7fr)] gap-3 flex-1 min-h-0 relative z-10">
       {/* ===== 옵션 ===== */}
-      <section className="bg-well border border-line rounded-2xl p-4 flex flex-col min-h-0">
-        <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-3 flex items-center gap-2 shrink-0">
-          <Sliders className="w-[18px] h-[18px] text-mod-400" /> 옵션
-          <ResetButton onClick={resetOptions} disabled={busy} title="옵션 초기화" />
-        </h3>
-
+      <Panel slot="options" icon={Sliders} title="옵션" right={<ResetButton onClick={resetOptions} disabled={busy} title="옵션 초기화" />}>
         <div className="flex-1 overflow-auto terminal-scroll pr-1 -mr-1">
           <div className="grid grid-cols-1 gap-2">
             {CLEANUP_OPTIONS.map((opt) => (
-              <button
+              <OptionCard
                 key={opt.id}
+                on={optionId === opt.id}
                 onClick={() => setOptionId(opt.id)}
                 disabled={busy}
-                className={`px-3 py-2.5 rounded-xl border transition-all text-left no-drag disabled:opacity-50 ${
-                  optionId === opt.id
-                    ? "bg-mod-500/20 border-mod-400/30 text-mod-400 font-semibold shadow-md shadow-mod-500/15"
-                    : "bg-fill border-transparent hover:bg-fill-strong text-slate-300 font-medium"
-                }`}
-              >
-                <span className="block text-base">{opt.label}</span>
-                <span className="text-[13px] opacity-70">{opt.desc}</span>
-              </button>
+                label={opt.label}
+                desc={opt.desc}
+              />
             ))}
           </div>
 
-          <h3 className="mt-4 mb-2 text-slate-300 text-[15px] font-bold tracking-wide flex items-center gap-2">
-            <Puzzle className="w-[18px] h-[18px] text-mod-400" /> 추가 기능
-          </h3>
+          <GroupTitle icon={Puzzle}>추가 기능</GroupTitle>
           <div className="grid grid-cols-1 gap-2">
-            <ExtraToggle
-              checked={linkOut}
-              onToggle={() => setLinkOut((v) => !v)}
+            <OptionCard
+              check
+              on={linkOut}
+              onClick={() => setLinkOut((v) => !v)}
               disabled={busy}
               label="링크 걸기"
               desc="그림을 '링크 이미지' 폴더로 꺼내 링크"
@@ -662,9 +617,10 @@ export default function HwpImageConverter() {
                 "문서에는 링크만 남김 — 결과는 '(변환+링크) 파일명'으로 따로 저장 · 문서와 폴더를 같은 곳에 함께 두세요"
               }
             />
-            <ExtraToggle
-              checked={cellFillOut}
-              onToggle={() => setCellFillOut((v) => !v)}
+            <OptionCard
+              check
+              on={cellFillOut}
+              onClick={() => setCellFillOut((v) => !v)}
               disabled={busy}
               label="셀 배경그림 꺼내기"
               desc="셀 배경으로 삽입된 그림 → 일반 개체"
@@ -675,96 +631,69 @@ export default function HwpImageConverter() {
             />
           </div>
         </div>
-      </section>
+      </Panel>
 
       {/* ===== Right: 파일 / 결과 ===== */}
-      <div className="grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,2fr)_minmax(0,3fr)] gap-4 min-h-0 min-w-0">
+      <div className="grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,2fr)_minmax(0,3fr)] gap-3 min-h-0 min-w-0">
         {/* ----- 파일 ----- */}
-        <section
-          onDragOver={handleDragOver}
-          onDragLeave={() => setDragActive(false)}
-          onDrop={handleDrop}
-          className={`bg-panel border rounded-2xl p-4 flex flex-col min-h-0 transition-colors ${
-            dragActive && files.length ? "border-mod-400/60 bg-mod-500/[0.06]" : "border-line"
-          }`}
+        <Panel
+          slot="files"
+          icon={UploadCloud}
+          title="HWP / HWPX 파일"
+          drop={{ active: dragActive, onOver: handleDragOver, onLeave: () => setDragActive(false), onDrop: handleDrop }}
+          attached={files.filter((f) => f.status === "ok").length}
+          right={
+            <>
+              {files.length > 0 && (
+                <span className="text-[14px] font-medium text-slate-400 tabular-nums">
+                  선택 <span className="text-mod-300 font-semibold">{selected.length}</span> / {files.length}
+                </span>
+              )}
+              <ResetButton onClick={resetFiles} disabled={busy} title="파일 초기화" />
+            </>
+          }
         >
-          <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-            <UploadCloud className="w-[18px] h-[18px] text-mod-400" /> HWP / HWPX 파일
-            {files.length > 0 && (
-              <span className="ml-auto normal-case tracking-normal font-medium text-slate-400">
-                선택 <span className="text-mod-300">{selected.length}</span> / {files.length}
-              </span>
-            )}
-            <ResetButton
-              onClick={resetFiles}
-              disabled={busy}
-              title="파일 초기화"
-              className={files.length > 0 ? "ml-2" : "ml-auto"}
-            />
-          </h3>
-
           <input type="file" ref={fileInputRef} onChange={handleFileChange} accept=".hwp,.hwpx" multiple className="hidden" />
 
           {files.length === 0 ? (
-            <div
-              onClick={() => !busy && fileInputRef.current?.click()}
-              className={`flex-1 min-h-[70px] border-2 border-dashed rounded-2xl flex flex-col items-center justify-center text-center px-3 transition-all cursor-pointer no-drag ${
-                dragActive ? "border-mod-400 bg-mod-500/10" : "border-line-strong hover:border-ink/20 hover:bg-ink/[0.03]"
-              }`}
-            >
-              <FileIcon kind="hwp" className="w-12 h-12 mb-1.5" />
-              <p className="text-ink text-sm font-medium">
-                {status === "scanning" ? "문서를 검사하는 중…" : "HWP/HWPX 파일 또는 폴더 첨부"}
-              </p>
-              <p className="text-slate-500 text-[13px] mt-0.5">결과는 원본 옆에 '(변환) 파일명'으로 생성</p>
-            </div>
+            <DropZone
+              kinds={["hwp"]}
+              title={status === "scanning" ? "문서를 검사하는 중…" : "HWP/HWPX 파일 또는 폴더 첨부"}
+              sub="결과는 원본 옆에 '(변환) 파일명'으로 생성"
+              active={dragActive}
+              busy={status === "scanning"}
+              disabled={busy}
+              onClick={() => fileInputRef.current?.click()}
+            />
           ) : (
             <>
-              <div className="shrink-0 flex items-center gap-1.5 mb-1.5 text-[13px]">
-                <button
-                  onClick={toggleAll}
-                  disabled={busy}
-                  className="px-2 py-1 rounded-md bg-fill hover:bg-fill-strong text-slate-300 disabled:opacity-40 no-drag"
-                >
-                  {allChecked ? "모두 해제" : "모두 선택"}
-                </button>
-                <button
-                  onClick={sortByName}
-                  disabled={busy}
-                  className="px-2 py-1 rounded-md bg-fill hover:bg-fill-strong text-slate-300 disabled:opacity-40 flex items-center gap-1 no-drag"
-                >
-                  <ArrowDownAZ className="w-4 h-4" /> 이름순
-                </button>
-                <button
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={busy}
-                  className="px-2 py-1 rounded-md bg-fill hover:bg-fill-strong text-slate-300 disabled:opacity-40 flex items-center gap-1 no-drag"
-                >
-                  <Plus className="w-4 h-4" /> 추가
-                </button>
-                <span className="ml-auto min-w-0 truncate text-slate-500 text-[13px]">
-                  {status === "scanning" ? "검사 중…" : "더 끌어 놓으면 추가"}
-                </span>
-              </div>
-
-              <div className="flex-1 min-h-0 overflow-auto terminal-scroll bg-shade/20 border border-line rounded-xl p-1">
+              <FileList
+                allChecked={allChecked}
+                onToggleAll={toggleAll}
+                onSort={sortByName}
+                onAdd={() => fileInputRef.current?.click()}
+                busy={busy}
+                hint={status === "scanning" ? "검사 중…" : "더 끌어 놓으면 추가"}
+              >
                 {files.map((f) => {
                   const ok = f.status === "ok";
                   return (
                     <div
                       key={f.id}
                       title={f.note || f.message || f.out || f.path}
-                      className={`group flex items-center gap-1.5 h-7 px-1.5 rounded-md text-sm no-drag ${
-                        f.checked && ok ? "text-slate-200" : "text-slate-500"
-                      } ${f.outcome === "fail" ? "bg-red-500/10" : "hover:bg-ink/[0.04]"}`}
+                      ref={rowIn}
+                      data-on={f.checked && ok}
+                      data-bad={f.outcome === "fail"}
+                      className="ks-row group no-drag"
                     >
                       <input
                         type="checkbox"
                         checked={f.checked && ok}
                         disabled={!ok || busy}
                         onChange={() => toggle(f.id)}
-                        className="accent-mod-500 shrink-0"
+                        className="ks-box"
                       />
+                      <FileIcon kind="hwp" className={`w-[18px] h-[18px] shrink-0 ${ok ? "" : "opacity-40"}`} />
                       <span className="truncate">{f.name}</span>
                       {!ok && (
                         <span className={`${CHIP_BASE} bg-red-500/30 ring-red-400/40`}>
@@ -808,37 +737,38 @@ export default function HwpImageConverter() {
                     </div>
                   );
                 })}
-              </div>
+              </FileList>
 
               <StartButton
                 onClick={startConvert}
                 disabled={busy || selected.length === 0}
                 title={selected.length === 0 ? "변환할 파일을 체크하세요" : undefined}
-                className="mt-2"
+                className="mt-2.5"
+                calm={status === "done"}
               >
                 {selected.length === 0 ? "변환할 파일을 체크하세요" : status === "done" ? "다시 변환" : "변환 시작"}
               </StartButton>
             </>
           )}
-        </section>
+        </Panel>
 
         {/* ----- 진행 및 결과 ----- */}
-        <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
-          <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-            <Terminal className="w-[18px] h-[18px] text-mod-400" /> 진행 및 결과
-            {running && (
-              <CancelButton
-                onClick={cancelConvert}
-                cancelling={cancelling}
-                title="변환 취소 — 정리 중인 문서는 마무리하고 멈춤"
-              >
-                변환 취소
-              </CancelButton>
-            )}
-            <ResetButton onClick={resetResult} disabled={busy} title="결과 초기화" className={running ? "" : "ml-auto"} />
-          </h3>
-
-          <div className="shrink-0 mb-2 flex items-center justify-center min-h-[40px]">
+        <Panel
+          slot="result"
+          icon={Terminal}
+          title="진행 및 결과"
+          right={
+            <>
+              {running && (
+                <CancelButton onClick={cancelConvert} cancelling={cancelling} title="변환 취소 — 정리 중인 문서는 마무리하고 멈춤">
+                  변환 취소
+                </CancelButton>
+              )}
+              <ResetButton onClick={resetResult} disabled={busy} title="결과 초기화" />
+            </>
+          }
+        >
+          <div className="shrink-0 mb-2.5 flex items-center justify-center min-h-[40px]">
             {runFiles.length > 0 ? (
               <div className="w-full flex items-center gap-5 pl-1">
                 <RunRing
@@ -889,12 +819,12 @@ export default function HwpImageConverter() {
 
           <LogView entries={logs} />
 
-          <div className="flex gap-2 mt-3 shrink-0">
-            {status === "done" && outputDir && (
+          {status === "done" && outputDir && (
+            <div className="flex mt-2.5 shrink-0">
               <OpenFolderButton path={outputDir} />
-            )}
-          </div>
-        </section>
+            </div>
+          )}
+        </Panel>
       </div>
     </div>
   );

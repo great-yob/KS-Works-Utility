@@ -4,13 +4,14 @@ import {
   Sliders,
   Terminal,
   X,
-  ArrowDownAZ,
-  Plus,
   Sparkles,
-  Check,
 } from "lucide-react";
 import { CancelButton, OpenFolderButton, StartButton } from "../components/ActionButtons";
 import { FileIcon } from "../components/AppIcons";
+import FileList from "../components/FileList";
+import { DropZone, GroupTitle, Panel } from "../components/Panel";
+import { OptionCard, Segmented } from "../components/Options";
+import { rowIn } from "../fx";
 import ResetButton from "../components/ResetButton";
 import { Lane, Lanes, RunRing, StepChecks } from "../components/RunProgress";
 import LogView, { log, CHIP_BASE, type LogEntry } from "../components/LogView";
@@ -142,13 +143,6 @@ const FONT_OPTIONS: { id: Font; label: string }[] = [
   { id: "auto", label: "자동" },
   { id: "outline", label: "윤곽선" },
 ];
-
-const cardClass = (on: boolean) =>
-  `rounded-xl border transition-all ${
-    on
-      ? "bg-mod-500/20 border-mod-400/30 text-mod-300 font-semibold shadow-md shadow-mod-500/15"
-      : "bg-fill border-transparent hover:bg-fill-strong text-slate-300 font-medium"
-  }`;
 
 const STATUS_BADGE: Record<Exclude<ScanFile["status"], "ok">, string> = {
   encrypted: "암호",
@@ -634,14 +628,9 @@ export default function HwpToPdf() {
       : "";
 
   return (
-    <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,7fr)] gap-4 flex-1 min-h-0 relative z-10">
+    <div className="ks-page grid grid-cols-[minmax(0,3fr)_minmax(0,7fr)] gap-3 flex-1 min-h-0 relative z-10">
       {/* ===== 옵션 ===== */}
-      <section className="bg-well border border-line rounded-2xl p-4 flex flex-col min-h-0">
-        <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-3 flex items-center gap-2 shrink-0">
-          <Sliders className="w-[18px] h-[18px] text-mod-400" /> 옵션
-          <ResetButton onClick={resetOptions} disabled={busy} title="옵션 초기화" />
-        </h3>
-
+      <Panel slot="options" icon={Sliders} title="옵션" right={<ResetButton onClick={resetOptions} disabled={busy} title="옵션 초기화" />}>
         <div className="flex-1 overflow-auto terminal-scroll pr-1 -mr-1 flex flex-col gap-2">
           <div className="mb-0.5 text-[13px] font-semibold text-slate-400">한글 버전</div>
           {VERSION_CARDS.map((card) => {
@@ -654,16 +643,16 @@ export default function HwpToPdf() {
                 ? "설치된 한글을 확인하는 중"
                 : "이 PC에 설치되어 있지 않습니다";
             return (
-              <button
+              <OptionCard
                 key={card.id}
+                line
+                on={on && installed}
                 onClick={() => setOptions((o) => ({ ...o, version: card.id }))}
                 disabled={busy || !installed}
                 title={tip}
-                className={`${cardClass(on && installed)} h-11 px-3 flex items-center gap-2 text-left no-drag disabled:opacity-45 disabled:cursor-not-allowed`}
-              >
-                <span className="text-base truncate">{card.label}</span>
-                {card.desc && <span className="ml-auto shrink-0 text-[13px] opacity-70">{card.desc}</span>}
-              </button>
+                label={card.label}
+                desc={card.desc}
+              />
             );
           })}
 
@@ -673,31 +662,23 @@ export default function HwpToPdf() {
           {SCOPE_CARDS.map((card) => {
             const checked = options.scope === card.id;
             return (
-              <button
+              <OptionCard
                 key={card.id}
-                role="checkbox"
-                aria-checked={checked}
+                check
+                line
+                on={checked}
                 onClick={() =>
                   setOptions((o) => ({ ...o, scope: card.id === "range" && o.scope === "range" ? "all" : card.id }))
                 }
                 disabled={busy}
                 title={card.tip}
-                className={`${cardClass(checked)} h-11 px-3 flex items-center gap-2.5 text-left no-drag disabled:opacity-50`}
-              >
-                <span
-                  className={`w-5 h-5 shrink-0 rounded-md border-2 flex items-center justify-center ${
-                    checked ? "bg-mod-400 border-mod-400" : "border-ink/25"
-                  }`}
-                >
-                  {checked && <Check className="w-4 h-4 text-slate-900" strokeWidth={3} />}
-                </span>
-                <span className="text-base truncate">{card.label}</span>
-                <span className="ml-auto shrink-0 text-[13px] opacity-70">{card.desc}</span>
-              </button>
+                label={card.label}
+                desc={card.desc}
+              />
             );
           })}
           {options.scope === "range" && (
-            <div className="bg-fill border border-line-strong p-3 rounded-xl flex items-center gap-2">
+            <div className="ks-menu-in ks-well p-2.5 flex items-center gap-2">
               {(["from", "to"] as const).map((key, i) => (
                 <React.Fragment key={key}>
                   {i > 0 && <span className="text-slate-400 font-semibold">~</span>}
@@ -712,7 +693,7 @@ export default function HwpToPdf() {
                     disabled={busy}
                     title={key === "from" ? "변환할 첫 쪽번호" : "변환할 마지막 쪽번호 — 비우면 앞 칸의 쪽만"}
                     // 잘못된 입력은 테두리만 붉게 — 이유는 시작 버튼에 나온다
-                    className={`min-w-0 flex-1 bg-shade/40 border rounded-lg py-1.5 px-2 text-base text-center tabular-nums text-mod-300 placeholder:text-ink/30 focus:outline-none disabled:opacity-50 no-drag ${
+                    className={`min-w-0 flex-1 bg-control border rounded-lg py-1.5 px-2 text-base text-center tabular-nums text-mod-300 placeholder:text-ink/30 focus:outline-none disabled:opacity-50 no-drag ${
                       (options.from || options.to) && rangeWhy
                         ? "border-red-400/70 focus:border-red-400"
                         : "border-line-strong focus:border-mod-400"
@@ -723,97 +704,60 @@ export default function HwpToPdf() {
             </div>
           )}
 
-          <h3 className="mt-3 mb-1 text-slate-300 text-[15px] font-bold tracking-wide flex items-center gap-2">
-            <Sparkles className="w-[18px] h-[18px] text-mod-400" /> 추가기능
-          </h3>
-          <div className="text-[13px] text-slate-400 -mt-0.5 mb-0.5">트루타입 글꼴 다운로드 옵션</div>
-          <div className="grid grid-cols-2 gap-2">
-            {FONT_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                onClick={() => setOptions((o) => ({ ...o, font: opt.id }))}
-                disabled={busy}
-                title="Adobe PDF 인쇄 기본 설정 → 고급 → 트루타입 글꼴 다운로드 옵션 (변환하는 동안만 바꾸고 되돌림)"
-                className={`${cardClass(options.font === opt.id)} h-11 text-base text-center no-drag disabled:opacity-50`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          <GroupTitle icon={Sparkles}>추가기능</GroupTitle>
+          <div className="text-[13px] font-semibold text-slate-400 -mt-1.5 mb-0.5">트루타입 글꼴 다운로드 옵션</div>
+          <Segmented
+            options={FONT_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+            value={options.font}
+            onChange={(font) => setOptions((o) => ({ ...o, font }))}
+            disabled={busy}
+            title="Adobe PDF 인쇄 기본 설정 → 고급 → 트루타입 글꼴 다운로드 옵션 (변환하는 동안만 바꾸고 되돌림)"
+          />
         </div>
-      </section>
+      </Panel>
 
       {/* ===== Right: 파일 / 결과 ===== */}
-      <div className="grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,2fr)_minmax(0,3fr)] gap-4 min-h-0 min-w-0">
+      <div className="grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,2fr)_minmax(0,3fr)] gap-3 min-h-0 min-w-0">
         {/* ----- 파일 ----- */}
-        <section
-          onDragOver={handleDragOver}
-          onDragLeave={() => setDragActive(false)}
-          onDrop={handleDrop}
-          className={`bg-panel border rounded-2xl p-4 flex flex-col min-h-0 transition-colors ${
-            dragActive && files.length ? "border-mod-400/60 bg-mod-500/[0.06]" : "border-line"
-          }`}
+        <Panel
+          slot="files"
+          icon={UploadCloud}
+          title="변환할 파일"
+          drop={{ active: dragActive, onOver: handleDragOver, onLeave: () => setDragActive(false), onDrop: handleDrop }}
+          attached={files.filter((f) => f.status === "ok").length}
+          right={
+            <>
+              {files.length > 0 && (
+                <span className="text-[14px] font-medium text-slate-400 tabular-nums">
+                  선택 <span className="text-mod-300 font-semibold">{selected.length}</span> / {files.length}
+                </span>
+              )}
+              <ResetButton onClick={resetFiles} disabled={busy} title="파일 초기화" />
+            </>
+          }
         >
-          <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-            <UploadCloud className="w-[18px] h-[18px] text-mod-400" /> 변환할 파일
-            {files.length > 0 && (
-              <span className="ml-auto normal-case tracking-normal font-medium text-slate-400">
-                선택 <span className="text-mod-300">{selected.length}</span> / {files.length}
-              </span>
-            )}
-            <ResetButton
-              onClick={resetFiles}
-              disabled={busy}
-              title="파일 초기화"
-              className={files.length > 0 ? "ml-2" : "ml-auto"}
-            />
-          </h3>
-
           <input type="file" ref={fileInputRef} onChange={handleFileChange} accept=".hwp,.hwpx" multiple className="hidden" />
 
           {files.length === 0 ? (
-            <div
-              onClick={() => !busy && fileInputRef.current?.click()}
-              className={`flex-1 min-h-[70px] border-2 border-dashed rounded-2xl flex flex-col items-center justify-center text-center px-3 transition-all cursor-pointer no-drag ${
-                dragActive ? "border-mod-400 bg-mod-500/10" : "border-line-strong hover:border-ink/20 hover:bg-ink/[0.03]"
-              }`}
-            >
-              <FileIcon kind="hwp" className="w-12 h-12 mb-1.5" />
-              <p className="text-ink text-sm font-medium">
-                {status === "scanning" ? "문서를 검사하는 중…" : "HWP/HWPX 파일 또는 폴더 첨부"}
-              </p>
-              <p className="text-slate-500 text-[13px] mt-0.5">PDF는 원본과 같은 폴더에 생성</p>
-            </div>
+            <DropZone
+              kinds={["hwp"]}
+              title={status === "scanning" ? "문서를 검사하는 중…" : "HWP/HWPX 파일 또는 폴더 첨부"}
+              sub="PDF는 원본과 같은 폴더에 생성"
+              active={dragActive}
+              busy={status === "scanning"}
+              disabled={busy}
+              onClick={() => fileInputRef.current?.click()}
+            />
           ) : (
             <>
-              <div className="shrink-0 flex items-center gap-1.5 mb-1.5 text-[13px]">
-                <button
-                  onClick={toggleAll}
-                  disabled={busy}
-                  className="px-2 py-1 rounded-md bg-fill hover:bg-fill-strong text-slate-300 disabled:opacity-40 no-drag"
-                >
-                  {allChecked ? "모두 해제" : "모두 선택"}
-                </button>
-                <button
-                  onClick={sortByName}
-                  disabled={busy}
-                  className="px-2 py-1 rounded-md bg-fill hover:bg-fill-strong text-slate-300 disabled:opacity-40 flex items-center gap-1 no-drag"
-                >
-                  <ArrowDownAZ className="w-4 h-4" /> 이름순
-                </button>
-                <button
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={busy}
-                  className="px-2 py-1 rounded-md bg-fill hover:bg-fill-strong text-slate-300 disabled:opacity-40 flex items-center gap-1 no-drag"
-                >
-                  <Plus className="w-4 h-4" /> 추가
-                </button>
-                <span className="ml-auto min-w-0 truncate text-slate-500 text-[13px]">
-                  {status === "scanning" ? "검사 중…" : "더 끌어 놓으면 추가"}
-                </span>
-              </div>
-
-              <div className="flex-1 min-h-0 overflow-auto terminal-scroll bg-shade/20 border border-line rounded-xl p-1">
+              <FileList
+                allChecked={allChecked}
+                onToggleAll={toggleAll}
+                onSort={sortByName}
+                onAdd={() => fileInputRef.current?.click()}
+                busy={busy}
+                hint={status === "scanning" ? "검사 중…" : "더 끌어 놓으면 추가"}
+              >
                 {files.map((f) => {
                   const ok = f.status === "ok";
                   const off = ok && no2007(f);
@@ -821,17 +765,19 @@ export default function HwpToPdf() {
                     <div
                       key={f.id}
                       title={off ? "한글 2007은 HWPX를 열 수 없습니다 — 2010 · 2022를 고르면 변환됩니다" : f.note || f.message || f.out || f.path}
-                      className={`group flex items-center gap-1.5 h-7 px-1.5 rounded-md text-sm no-drag ${
-                        f.checked && ok && !off ? "text-slate-200" : "text-slate-500"
-                      } ${f.outcome === "fail" ? "bg-red-500/10" : "hover:bg-ink/[0.04]"}`}
+                      ref={rowIn}
+                      data-on={f.checked && ok && !off}
+                      data-bad={f.outcome === "fail"}
+                      className="ks-row group no-drag"
                     >
                       <input
                         type="checkbox"
                         checked={f.checked && ok && !off}
                         disabled={!ok || off || busy}
                         onChange={() => toggle(f.id)}
-                        className="accent-mod-500 shrink-0"
+                        className="ks-box"
                       />
+                      <FileIcon kind="hwp" className={`w-[18px] h-[18px] shrink-0 ${ok ? "" : "opacity-40"}`} />
                       <span className="truncate">{f.name}</span>
                       {!ok && (
                         <span className={`${CHIP_BASE} bg-red-500/30 ring-red-400/40`}>
@@ -884,7 +830,7 @@ export default function HwpToPdf() {
                     </div>
                   );
                 })}
-              </div>
+              </FileList>
 
               <StartButton
                 onClick={startConvert}
@@ -899,7 +845,8 @@ export default function HwpToPdf() {
                       ? `옵션의 변환 범위: ${rangeWhy}`
                       : undefined)
                 }
-                className="mt-2"
+                className="mt-2.5"
+                calm={status === "done"}
               >
                 {selected.length === 0
                   ? held
@@ -915,30 +862,25 @@ export default function HwpToPdf() {
               </StartButton>
             </>
           )}
-        </section>
+        </Panel>
 
         {/* ----- 진행 및 결과 ----- */}
-        <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
-          <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-            <Terminal className="w-[18px] h-[18px] text-mod-400" /> 진행 및 결과
-            {status === "converting" && (
-              <CancelButton
-                onClick={cancelConvert}
-                cancelling={cancelling}
-                title="변환 취소 — 인쇄 중인 문서는 마무리하고 멈춤"
-              >
-                변환 취소
-              </CancelButton>
-            )}
-            <ResetButton
-              onClick={resetResult}
-              disabled={busy}
-              title="결과 초기화"
-              className={status === "converting" ? "" : "ml-auto"}
-            />
-          </h3>
-
-          <div className="shrink-0 mb-2 flex items-center justify-center min-h-[40px]">
+        <Panel
+          slot="result"
+          icon={Terminal}
+          title="진행 및 결과"
+          right={
+            <>
+              {status === "converting" && (
+                <CancelButton onClick={cancelConvert} cancelling={cancelling} title="변환 취소 — 인쇄 중인 문서는 마무리하고 멈춤">
+                  변환 취소
+                </CancelButton>
+              )}
+              <ResetButton onClick={resetResult} disabled={busy} title="결과 초기화" />
+            </>
+          }
+        >
+          <div className="shrink-0 mb-2.5 flex items-center justify-center min-h-[40px]">
             {runFiles.length > 0 ? (
               <div className="w-full flex items-center gap-5 pl-1">
                 {/* 전체 — 모든 PDF가 생겨야 100%. 안쪽 위 %, 아래 끝난 문서 / 문서 수 */}
@@ -1017,12 +959,12 @@ export default function HwpToPdf() {
 
           <LogView entries={logs} />
 
-          <div className="flex gap-2 mt-3 shrink-0">
-            {status === "done" && outputDir && (
+          {status === "done" && outputDir && (
+            <div className="flex mt-2.5 shrink-0">
               <OpenFolderButton path={outputDir} />
-            )}
-          </div>
-        </section>
+            </div>
+          )}
+        </Panel>
       </div>
     </div>
   );

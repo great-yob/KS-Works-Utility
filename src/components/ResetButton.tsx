@@ -5,21 +5,19 @@ export default function ResetButton({
   onClick,
   disabled,
   title = "초기화",
-  className = "ml-auto",
 }: {
   onClick: () => void;
   disabled?: boolean;
   title?: string;
-  className?: string;
 }) {
   return (
     <button
       onClick={onClick}
       disabled={disabled}
       title={title}
-      className={`${className} shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg bg-fill hover:bg-fill-strong text-[13px] font-medium tracking-normal text-slate-400 hover:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors no-drag`}
+      className="group shrink-0 flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-fill-strong text-[13px] font-medium text-slate-400 hover:text-slate-200 disabled:opacity-40 disabled:pointer-events-none transition-colors no-drag"
     >
-      <RotateCcw className="w-4 h-4" /> 초기화
+      <RotateCcw className="w-4 h-4 transition-transform duration-300 group-active:-rotate-180" /> 초기화
     </button>
   );
 }

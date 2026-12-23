@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { AppWindow, Download, GripVertical, Power, RefreshCw, Settings, Settings2 } from "lucide-react";
 import { modules } from "../modules/registry";
 import { useUpdate } from "../components/UpdateNotice";
+import { bounce } from "../fx";
 import ThemeToggle from "../components/ThemeToggle";
 import { DOCK } from "./shared";
 import { useDockBusy, useWidgetConfig, useWidgetState, widgetApi } from "./useWidget";
@@ -12,6 +13,8 @@ import { useDockBusy, useWidgetConfig, useWidgetState, widgetApi } from "./useWi
  *  - 투명 여백은 마우스가 아래 창으로 통과한다: 커서가 [data-hit] 위일 때만 setInteractive(true).
  *  - 아이콘에 커서를 대면 맥 Dock처럼 커지고(이웃도 조금) 위에 모듈 이름이 뜬다.
  *  - 작업 중인 모듈은 아이콘 아래 점. 열린 패널의 아이콘은 강조색 바탕.
+ *  - 위젯으로 들어오면 막대가 아래에서 떠오르고 아이콘이 차례로 튀어나온다. 앱으로 가면 거꾸로 — 메인 프로세스가
+ *    그동안(DOCK_LEAVE_MS) 창을 숨기지 않고 기다린다.
  *  - ⚙ = 메뉴(설정 · 앱으로 전환 · [업데이트] · 종료).
  */
 
@@ -55,6 +58,7 @@ export default function DockApp() {
   const items = cfg.modules
     .map((id) => modules.find((m) => m.id === id))
     .filter((m): m is (typeof modules)[number] => !!m);
+  const shown = state.mode === "widget";
   const count = items.length; // 확대되는 것은 모듈 아이콘뿐(손잡이 · ⚙는 제 크기)
 
   const [scales, setScales] = useState<number[]>(() => Array(count).fill(1));
@@ -160,7 +164,8 @@ export default function DockApp() {
       <div className="absolute inset-x-0 flex justify-center" style={{ top: DOCK.head - HIT_PAD }}>
         <div data-hit style={{ padding: HIT_PAD }}>
           <div
-            className="flex items-end rounded-[18px] bg-raised ring-1 ring-line-strong shadow-[0_2px_10px_rgba(0,0,0,0.35)] light:shadow-[0_2px_10px_rgba(15,23,42,0.18)]"
+            data-in={shown}
+            className="ks-dock flex items-end rounded-[19px] ring-1 ring-line-strong"
             style={{ height: DOCK.barH, padding: DOCK.pad }}
           >
             {/* 손잡이 — 누른 채 끌면 메인 프로세스가 커서를 따라 독을 옮긴다(dock:drag-start/end) */}
@@ -208,7 +213,7 @@ export default function DockApp() {
                 </span>
               )}
               {menu && (
-                <div className={`absolute left-0 ${menuDown ? "top-full mt-5" : "bottom-full mb-3"} w-[212px] rounded-xl bg-raised ring-1 ring-line-strong shadow-[0_6px_20px_rgba(0,0,0,0.35)] light:shadow-[0_6px_20px_rgba(15,23,42,0.16)] p-1.5`}>
+                <div className={`absolute left-0 ${menuDown ? "top-full mt-5" : "bottom-full mb-3"} w-[212px] ks-menu-in rounded-xl bg-raised ring-1 ring-line-strong shadow-[0_6px_20px_rgba(0,0,0,0.35)] light:shadow-[0_6px_20px_rgba(15,23,42,0.16)] p-1.5`}>
                   <MenuItem
                     icon={<Settings2 className="w-[18px] h-[18px]" />}
                     label="설정"
@@ -279,8 +284,12 @@ export default function DockApp() {
                   >
                     <button
                       data-accent={m.accent}
-                      onClick={() => widgetApi()?.open(m.id)}
-                      className={`w-full h-full rounded-[22%] flex items-center justify-center transition-colors ${
+                      onClick={(e) => {
+                        if (!active) bounce(e.currentTarget.firstElementChild);
+                        widgetApi()?.open(m.id);
+                      }}
+                      style={{ transitionDelay: shown ? `${90 + i * 28}ms` : "0ms" }}
+                      className={`ks-dock-tile w-full h-full rounded-[22%] flex items-center justify-center ${
                         active ? ACTIVE_TINT : "hover:bg-ink/[0.06]"
                       }`}
                       aria-label={m.label}
@@ -288,7 +297,7 @@ export default function DockApp() {
                       <Icon className="w-[80%] h-[80%]" />
                     </button>
                     {busy.includes(m.id) && (
-                      <span className="pointer-events-none absolute -bottom-[6px] left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-ink/70" />
+                      <span className="pointer-events-none absolute -bottom-[6px] left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-ink/80 animate-pulse" />
                     )}
                     {hover === i && !menu && (
                       <span className={TOOLTIP[tipDir]}>

@@ -115,7 +115,7 @@ export default function LogView({
     `flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[13px] font-semibold ring-1 transition-colors no-drag`;
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-shade/30 border border-line rounded-xl overflow-hidden">
+    <div className="ks-well flex-1 min-h-0 flex flex-col overflow-hidden">
       {entries.length > 0 && (
         <div className="shrink-0 flex items-center gap-2 px-3 py-1.5 border-b border-line bg-ink/[0.02]">
           {fails > 0 && (

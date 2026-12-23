@@ -4,8 +4,8 @@
  * 라이트/다크 테마 — <html data-theme="dark|light"> (src/theme.ts가 붙인다).
  *
  * 화면은 다크 기준으로 쓴다. 라이트는 아래 [data-theme="light"] 블록이 따라오게 한다:
- *  - 역할 색(bg-app · bg-panel · border-line …)은 모드마다 값이 바뀐다. 다크 값은 예전 클래스 그대로
- *    (bg-white/5 → bg-fill 등)라 다크 화면은 바뀌지 않았다. 라이트 값은 KS-Proof Reader의 LIGHT 팔레트.
+ *  - 역할 색(bg-app · bg-panel · border-line …)은 모드마다 값이 바뀐다. 다크는 푸른 기를 뺀 그래파이트,
+ *    라이트는 KS-Proof Reader의 LIGHT 팔레트에서 작업대(app)만 한 단 어둡게(2026-12-23).
  *  - ink = '글자·겹침' 색(다크 흰색, 라이트 거의 검정): bg-ink/[0.04] · text-ink/40처럼 흰 반투명 대신 쓴다.
  *    bg-white/N · border-white/N은 라이트에서 흰 바탕에 묻히니 새 화면에서도 쓰지 말 것.
  *    text-white는 진한 단색 버튼(bg-emerald-600 등) 위 글자에만 — 그 밖의 흰 글자는 text-ink.
@@ -22,20 +22,30 @@
   --font-sans: "Pretendard", -apple-system, BlinkMacSystemFont, system-ui, Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  /* 역할 색 — 다크 값(= 예전 클래스) */
-  --color-app: #13161d;
-  --color-sidebar: rgb(255 255 255 / 0.02);
-  --color-header: rgb(255 255 255 / 0.01);
-  --color-panel: rgb(255 255 255 / 0.03);
-  --color-well: rgb(0 0 0 / 0.2);
-  --color-raised: #1a1e27;
-  --color-menu: #151b27;
-  --color-fill: rgb(255 255 255 / 0.05);
-  --color-fill-strong: rgb(255 255 255 / 0.1);
-  --color-line: rgb(255 255 255 / 0.05);
-  --color-line-strong: rgb(255 255 255 / 0.1);
+  /* 역할 색 — 다크 값(화면에서는 brightness-125를 거쳐 1.25배 밝다). 다섯 층, 아래로 갈수록 손에 가깝다:
+     chrome(창틀: 사이드바+헤더) → app(작업대, 가장 어두움) → panel(카드) → well(들어간 면: 목록·로그·드롭) → control(누르는 것) */
+  --color-app: #0f1012;
+  --color-chrome: #181a1d;
+  --color-panel: #1d1f23;
+  --color-panel-top: #212327;
+  --color-well: #121316;
+  --color-control: #292b31;
+  --color-control-hover: #30333a;
+  --color-raised: #23262a;
+  --color-menu: #23262a;
+  --color-fill: rgb(255 255 255 / 0.06);
+  --color-fill-strong: rgb(255 255 255 / 0.11);
+  --color-line: rgb(255 255 255 / 0.07);
+  --color-line-strong: rgb(255 255 255 / 0.13);
   --color-ink: #ffffff;
   --color-shade: #000000;
+
+  /* 다크 글자 단계 — Tailwind slate의 푸른 기를 뺀 회색(그래파이트 바탕) */
+  --color-slate-200: #e3e5e9;
+  --color-slate-300: #ccd0d7;
+  --color-slate-400: #9aa1ac;
+  --color-slate-500: #757c88;
+  --color-slate-600: #575d68;
 
   /* 시작 버튼(components/ActionButtons) — 화면에서 가장 눈에 띄는 한 색, 모듈 색과 겹치지 않게.
      다크 = 라임(아이콘의 실행 색, ÷1.25), 라이트 = 검정 바탕 + 라임 글자(라임 바탕은 흰 화면에 묻힌다) */
@@ -78,6 +88,19 @@
   --cover-trim: #22262d;
   --cover-spine: #cc8000;
   --cover-edge: transparent;
+
+  /* 층마다의 그림자 · 윗변 빛(다크) */
+  --sh-panel: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px rgb(0 0 0 / 0.35), 0 12px 24px -14px rgb(0 0 0 / 0.7);
+  --sh-well: inset 0 1px 3px rgb(0 0 0 / 0.45);
+  --sh-control: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 1px 2px rgb(0 0 0 / 0.35);
+  --sh-canvas: inset 1px 1px 0 rgb(0 0 0 / 0.5), inset 0 6px 14px -8px rgb(0 0 0 / 0.6);
+  --sh-pop: 0 0 0 1px rgb(0 0 0 / 0.4), 0 18px 40px -8px rgb(0 0 0 / 0.65);
+  --glow-go: #b4dc2a;
+
+  /* 움직임 — 새 효과도 이 셋만 쓴다 */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.3, 1.45, 0.45, 1);
+  --t-move: 0.32s;
 }
 
 [data-theme="light"] {
@@ -85,19 +108,28 @@
 
   /* KS-Proof Reader LIGHT: bg #F6F7F9 · surface #FFFFFF · surface_alt #F2F4F7 · surface_hover #E9EDF2 ·
      border #E3E7EC · border_strong #CBD2DA · text #1A1D23 · text_sub #586172 · muted #8A93A1 · dim #B6BDC7 */
-  --color-app: #f6f7f9;
-  --color-sidebar: #ffffff;
-  --color-header: #ffffff;
+  --color-app: #e8ebef;
+  --color-chrome: #f8f9fb;
   --color-panel: #ffffff;
-  --color-well: #ffffff;
+  --color-panel-top: #fcfcfd;
+  --color-well: #f3f5f8;
+  --color-control: #ffffff;
+  --color-control-hover: #f4f6f9;
   --color-raised: #ffffff;
   --color-menu: #ffffff;
   --color-fill: #f2f4f7;
   --color-fill-strong: #e9edf2;
-  --color-line: #e3e7ec;
+  --color-line: #e0e4ea;
   --color-line-strong: #cbd2da;
   --color-ink: #1a1d23;
   --color-shade: #d5dbe3;
+
+  --sh-panel: 0 0 0 1px rgb(20 28 40 / 0.02), 0 1px 2px rgb(20 28 40 / 0.06), 0 10px 22px -14px rgb(20 28 40 / 0.22);
+  --sh-well: inset 0 1px 2px rgb(20 28 40 / 0.06);
+  --sh-control: 0 1px 2px rgb(20 28 40 / 0.07);
+  --sh-canvas: inset 1px 1px 0 rgb(20 28 40 / 0.1), inset 0 6px 14px -10px rgb(20 28 40 / 0.18);
+  --sh-pop: 0 0 0 1px rgb(20 28 40 / 0.04), 0 18px 40px -10px rgb(20 28 40 / 0.3);
+  --glow-go: #b9e01f;
 
   --color-go: #1a1d23;
   --color-go-hover: #333a46;
@@ -254,4 +286,173 @@ html, body {
 
 .no-drag {
   -webkit-app-region: no-drag;
+}
+
+/* ══════════════ 부품(ks-*) — 화면은 이 이름만 쓰고 색·그림자를 직접 적지 않는다 ══════════════ */
+@layer components {
+  /* 작업대: 창틀(사이드바+헤더) 안쪽으로 한 단 내려앉은 면 */
+  .ks-canvas { background: var(--color-app); border-top-left-radius: 16px; box-shadow: var(--sh-canvas); }
+
+  .ks-panel {
+    position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
+    border-radius: 14px; border: 1px solid var(--color-line);
+    background: linear-gradient(var(--color-panel-top), var(--color-panel) 120px);
+    box-shadow: var(--sh-panel);
+    transition: border-color 0.2s, opacity 0.35s;
+  }
+  .ks-panel[data-over="true"] { border-color: color-mix(in srgb, var(--mod-400) 70%, transparent); }
+  .ks-panel-head {
+    flex-shrink: 0; height: 46px; padding: 0 12px 0 16px; display: flex; align-items: center; gap: 8px;
+    border-bottom: 1px solid var(--color-line);
+  }
+  .ks-panel-body { flex: 1; min-height: 0; padding: 12px 14px 14px; display: flex; flex-direction: column; }
+
+  .ks-well { background: var(--color-well); border: 1px solid var(--color-line); border-radius: 11px; box-shadow: var(--sh-well); }
+
+  /* 옵션 카드 */
+  .ks-opt {
+    border-radius: 11px; border: 1px solid var(--color-line); background: var(--color-control); box-shadow: var(--sh-control);
+    color: var(--color-slate-300); font-weight: 500;
+    transition: background-color 0.16s, border-color 0.16s, box-shadow 0.16s, color 0.16s, transform 0.16s var(--ease-out);
+  }
+  .ks-opt:hover:not(:disabled) { background: var(--color-control-hover); }
+  button.ks-opt:active:not(:disabled) { transform: scale(0.985); }
+  .ks-opt[data-on="true"] {
+    background: color-mix(in srgb, var(--mod-500) 17%, var(--color-control));
+    border-color: color-mix(in srgb, var(--mod-400) 60%, transparent);
+    box-shadow: var(--sh-control), 0 0 0 3px color-mix(in srgb, var(--mod-500) 13%, transparent);
+    color: var(--color-ink); font-weight: 600; /* 모듈 색 글자는 어두운 카드에서 흐렸다(PDF 변환의 빨강) — 색은 바탕·테두리·표시로만 */
+  }
+
+  /* 선택 표시: 하나 고르기 = 원, 켜고 끄기 = 네모 */
+  .ks-mark {
+    width: 20px; height: 20px; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
+    border: 1.5px solid color-mix(in srgb, var(--color-ink) 28%, transparent); border-radius: 6px; color: #10131a;
+    transition: background-color 0.16s, border-color 0.16s;
+  }
+  .ks-mark[data-round="true"] { border-radius: 50%; }
+  .ks-mark svg { transform: scale(0); transition: transform 0.24s var(--ease-spring); }
+  .ks-mark[data-on="true"] { background: var(--mod-400); border-color: var(--mod-400); }
+  .ks-mark[data-on="true"] svg { transform: scale(1); }
+  [data-theme="light"] .ks-mark[data-on="true"] { color: #fff; }
+
+  /* 두 갈래 선택(맥의 분할 버튼): 고른 칸이 미끄러진다 */
+  .ks-seg { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 3px; border-radius: 11px; }
+  .ks-seg-thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; border-radius: 8px; transition: transform var(--t-move) var(--ease-out); }
+
+  .ks-switch { position: relative; width: 36px; height: 20px; flex-shrink: 0; border-radius: 10px; background: color-mix(in srgb, var(--color-ink) 18%, transparent); transition: background-color 0.2s; }
+  .ks-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.35); transition: transform 0.24s var(--ease-out); }
+  .ks-switch[data-on="true"] { background: var(--mod-400); }
+  .ks-switch[data-on="true"]::after { transform: translateX(16px); }
+
+  /* 첨부된 파일 목록 */
+  .ks-row { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: 7px; font-size: 14px; color: var(--color-slate-500); }
+  .ks-row:nth-child(even) { background: color-mix(in srgb, var(--color-ink) 2.5%, transparent); }
+  .ks-row:hover { background: color-mix(in srgb, var(--color-ink) 6%, transparent); }
+  .ks-row[data-on="true"] { color: var(--color-slate-200); }
+  .ks-row[data-bad="true"] { background: rgb(239 68 68 / 0.12); }
+  .ks-tool { display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 6px; color: var(--color-slate-300); transition: background-color 0.15s; }
+  .ks-tool:hover:not(:disabled) { background: var(--color-fill-strong); }
+  .ks-tool:disabled { opacity: 0.4; }
+  .ks-tile { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 0 14px; border-radius: 11px; border: 1px solid var(--color-line-strong); background: var(--color-control); box-shadow: var(--sh-control); }
+
+  input[type="checkbox"].ks-box {
+    appearance: none; width: 16px; height: 16px; flex-shrink: 0; margin: 0; border-radius: 5px; cursor: pointer;
+    border: 1.5px solid color-mix(in srgb, var(--color-ink) 30%, transparent); background: center / 0 no-repeat; transition: background-size 0.2s var(--ease-spring), background-color 0.15s;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.3 5 8.7l4.6-5.2' fill='none' stroke='%2310131a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+  input[type="checkbox"].ks-box:checked { background-color: var(--mod-400); border-color: var(--mod-400); background-size: 12px; }
+  input[type="checkbox"].ks-box:disabled { opacity: 0.45; cursor: default; }
+  [data-theme="light"] input[type="checkbox"].ks-box { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.3 5 8.7l4.6-5.2' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+
+  /* 드롭 영역 — 점선은 SVG라 끌어오는 동안 흐른다. --x/--y = 커서 자리(DropZone이 넣는다) */
+  .ks-drop { position: relative; overflow: hidden; cursor: pointer; border-radius: 12px; background: var(--color-well); box-shadow: var(--sh-well); transition: background-color 0.2s; }
+  .ks-drop:hover { background: color-mix(in srgb, var(--mod-500) 5%, var(--color-well)); }
+  .ks-drop[data-busy="true"] { cursor: default; }
+  .ks-drop-dash { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .ks-drop-dash rect { x: 1px; y: 1px; width: calc(100% - 2px); height: calc(100% - 2px); rx: 11px; fill: none; stroke: color-mix(in srgb, var(--color-ink) 24%, transparent); stroke-width: 1.5px; stroke-dasharray: 7 6; transition: stroke 0.2s; }
+  .ks-drop:hover .ks-drop-dash rect { stroke: color-mix(in srgb, var(--mod-400) 65%, transparent); }
+  .ks-drop::before { content: ""; position: absolute; inset: 0; opacity: 0; transition: opacity 0.25s; pointer-events: none; background: radial-gradient(260px circle at var(--x, 50%) var(--y, 50%), color-mix(in srgb, var(--mod-500) 34%, transparent), color-mix(in srgb, var(--mod-500) 9%, transparent)); }
+  .ks-drop[data-over="true"]::before { opacity: 1; }
+  .ks-drop[data-over="true"] .ks-drop-dash rect { stroke: var(--mod-400); stroke-width: 2px; animation: ks-ants 0.5s linear infinite; }
+  .ks-drop-icon { position: relative; transition: transform 0.35s var(--ease-spring); }
+  .ks-drop-icon > .ghost { position: absolute; inset: 0; opacity: 0; transition: transform 0.35s var(--ease-spring), opacity 0.2s; }
+  .ks-drop:hover .ks-drop-icon { transform: translateY(-2px); }
+  .ks-drop[data-over="true"] .ks-drop-icon { transform: translateY(-5px) scale(1.12); }
+  .ks-drop[data-over="true"] .ghost { opacity: 0.55; }
+  .ks-drop[data-over="true"] .ghost:nth-child(1) { transform: translateX(-34%) rotate(-13deg); }
+  .ks-drop[data-over="true"] .ghost:nth-child(2) { transform: translateX(34%) rotate(13deg); }
+
+  /* 첨부 확인: 놓은 자리의 물결 → 패널 테두리 빛 → 제목 옆 '✓ N개 첨부됨' */
+  .ks-fx { position: absolute; inset: 0; overflow: hidden; border-radius: 13px; pointer-events: none; z-index: 5; }
+  .ks-ripple { position: absolute; width: 40px; height: 40px; margin: -20px 0 0 -20px; border-radius: 50%; background: color-mix(in srgb, var(--mod-400) 55%, transparent); animation: ks-ripple 0.65s var(--ease-out) forwards; }
+  .ks-flash { position: absolute; inset: 0; border-radius: 13px; box-shadow: inset 0 0 0 2px var(--mod-400), inset 0 0 26px color-mix(in srgb, var(--mod-500) 45%, transparent); animation: ks-flash 0.95s ease-out forwards; }
+  .ks-added { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px 2px 6px; border-radius: 99px; font-size: 13px; font-weight: 700; white-space: nowrap; background: var(--mod-400); color: #10131a; animation: ks-added 2.4s var(--ease-out) forwards; }
+  [data-theme="light"] .ks-added { color: #fff; }
+  .ks-added path { stroke-dasharray: 24; animation: ks-draw 0.4s 0.18s ease-out backwards; }
+
+  /* 시작 버튼 — 준비되면 뒤에서 숨 쉬는 빛 + 표면을 지나가는 빛줄기(둘 다 opacity/transform만: GPU) */
+  .ks-go { position: relative; flex-shrink: 0; }
+  .ks-go-halo { position: absolute; inset: -3px; border-radius: 15px; background: var(--glow-go); filter: blur(11px); opacity: 0; transition: opacity 0.3s; pointer-events: none; }
+  .ks-go-btn { position: relative; overflow: hidden; width: 100%; height: 44px; border-radius: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 7px; background: var(--color-go); color: var(--color-on-go); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 2px 6px rgb(0 0 0 / 0.3); transition: background-color 0.2s, color 0.2s, transform 0.16s var(--ease-out); }
+  [data-theme="light"] .ks-go-btn { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14), 0 2px 6px rgb(20 28 40 / 0.25); }
+  .ks-go-btn:hover:not(:disabled) { background: var(--color-go-hover); }
+  .ks-go-btn:active:not(:disabled) { transform: scale(0.98); }
+  .ks-go-btn:disabled { background: var(--color-fill-strong); color: var(--color-slate-500); box-shadow: none; cursor: not-allowed; }
+  .ks-go-sheen { position: absolute; top: 0; bottom: 0; left: 0; width: 34%; opacity: 0; pointer-events: none; background: linear-gradient(100deg, transparent, rgb(255 255 255 / 0.6), transparent); }
+  [data-theme="light"] .ks-go-sheen { background: linear-gradient(100deg, transparent, rgb(197 235 59 / 0.4), transparent); }
+  .ks-go[data-call="true"] .ks-go-halo { animation: ks-breathe 2.2s ease-in-out infinite; }
+  .ks-go[data-call="true"] .ks-go-sheen { animation: ks-sheen 3.3s 0.15s ease-in-out infinite; }
+  .ks-go[data-call="true"] .ks-go-play { animation: ks-nudge 2.2s ease-in-out infinite; }
+  /* 준비되는 순간 0.9초: 다른 패널이 한 단 어두워져 눈이 버튼으로 간다(StartButton이 붙였다 뗀다) */
+  .ks-page[data-spot="true"] .ks-panel:not([data-spot-target]) { opacity: 0.45; }
+
+  /* 미니 위젯의 막대 — data-in이 바뀌면 떠오르고(튕김) 가라앉는다 */
+  .ks-dock { background: linear-gradient(var(--color-control), var(--color-raised) 60%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 2px 10px rgb(0 0 0 / 0.35); opacity: 0; transform: translateY(34px) scale(0.9); transition: transform 0.17s ease-in, opacity 0.15s ease-in; }
+  [data-theme="light"] .ks-dock { box-shadow: 0 2px 10px rgb(15 23 42 / 0.18); }
+  .ks-dock[data-in="true"] { opacity: 1; transform: none; transition: transform 0.46s var(--ease-spring), opacity 0.2s ease-out; }
+  .ks-dock-tile > svg { transform: scale(0.3); opacity: 0; transition: transform 0.12s ease-in, opacity 0.12s; transition-delay: inherit; }
+  .ks-dock[data-in="true"] .ks-dock-tile > svg { transform: none; opacity: 1; transition: transform 0.42s var(--ease-spring), opacity 0.18s; transition-delay: inherit; }
+
+  .ks-menu-in { animation: ks-pop 0.18s var(--ease-out); }
+  .ks-modal-bg { animation: ks-fade 0.18s ease-out; }
+  .ks-modal { animation: ks-modal 0.28s var(--ease-out); box-shadow: var(--sh-pop); }
+}
+
+@keyframes ks-ants { to { stroke-dashoffset: -13; } }
+@keyframes ks-ripple { from { transform: scale(0.2); opacity: 0.9; } to { transform: scale(26); opacity: 0; } }
+@keyframes ks-flash { 0% { opacity: 0; } 22% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes ks-added { 0% { opacity: 0; transform: scale(0.6); } 10% { opacity: 1; transform: scale(1.08); } 16%, 86% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-3px); } }
+@keyframes ks-draw { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
+@keyframes ks-breathe { 0%, 100% { opacity: 0.22; } 50% { opacity: 0.8; } }
+@keyframes ks-sheen { 0% { transform: translateX(-110%); opacity: 1; } 38%, 100% { transform: translateX(320%); opacity: 1; } }
+@keyframes ks-nudge { 0%, 100% { transform: none; } 50% { transform: translateX(3px); } }
+@keyframes ks-pop { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ks-fade { from { opacity: 0; } }
+@keyframes ks-modal { from { opacity: 0; transform: translateY(10px) scale(0.97); } }
+
+/* 모듈 전환(View Transitions, src/fx.ts) — 패널 틀은 그 자리에서 크기만 이어지고 속 내용이 겹쳐 바뀐다.
+   사이드바 · 헤더(root)는 새 화면을 바로 보인다(선택 표시는 스스로 미끄러진다).
+   이름 붙은 패널은 앱의 brightness-125 밖에서 찍히므로 다크에서는 여기서 같은 밝기를 건다. */
+.ks-panel { view-transition-class: ks-panel; }
+::view-transition { pointer-events: none; }
+::view-transition-old(root) { display: none; }
+::view-transition-new(root) { animation: none; }
+::view-transition-group(*.ks-panel) { animation-duration: 0.34s; animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); border-radius: 14px; overflow: clip; background: var(--color-panel); box-shadow: var(--sh-panel); outline: 1px solid var(--color-line); outline-offset: -1px; }
+[data-theme="dark"]::view-transition-group(*.ks-panel) { filter: brightness(1.25); }
+/* 표지 제작에만 있는 칸 — 이어질 짝이 없어 틀을 먼저 그리면 빈 상자로 보인다. 내용과 함께 나타나게 */
+::view-transition-group(ks-pages) { background: none; box-shadow: none; outline: none; }
+::view-transition-old(*.ks-panel), ::view-transition-new(*.ks-panel) { height: 100%; width: 100%; object-fit: none; object-position: top left; mix-blend-mode: normal; }
+::view-transition-old(*.ks-panel) { animation: ks-vt-out 0.13s ease-out forwards; }
+::view-transition-new(*.ks-panel) { animation: ks-vt-in 0.28s 0.05s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+@keyframes ks-vt-out { to { opacity: 0; } }
+@keyframes ks-vt-in { from { opacity: 0; transform: translateY(7px); } }
+
+/* Windows의 '애니메이션 효과'를 끈 PC: 움직임 없이 상태만(시작 버튼은 켜진 빛으로) */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+  .progress-indeterminate { animation-duration: 1.4s !important; animation-iteration-count: infinite !important; }
+  .ks-added { animation: none; }
+  .ks-go[data-call="true"] .ks-go-halo { opacity: 0.6; animation: none; }
+  .ks-go[data-call="true"] .ks-go-sheen { animation: none; }
 }

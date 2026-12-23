@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BrowserRouter, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { X, Minus, Dock, Settings } from "lucide-react";
 import { modules } from "./modules/registry";
 import { useUpdate, UpdateModal, UpdatePill } from "./components/UpdateNotice";
 import ThemeToggle from "./components/ThemeToggle";
 import { useTheme } from "./theme";
+import { pageArrived, withPageTransition } from "./fx";
 import { hasWidget, ModuleIdContext, useWidgetState, widgetApi } from "./widget/useWidget";
 import { WidgetSettingsModal, WidgetSettingsPanel } from "./widget/WidgetSettings";
 import logo from "./assets/logo.png";
@@ -60,11 +61,6 @@ const minimizeApp = async () => {
   }
 };
 
-// 켜진 메뉴 — 색은 링크의 data-accent(모듈 색)에서 온다. src/index.css의 mod-*
-const ACTIVE =
-  "bg-mod-500/10 text-mod-label font-bold border border-mod-500/20 shadow-[0_0_15px_color-mix(in_srgb,var(--mod-500)_15%,transparent)]";
-const INACTIVE = "text-slate-400 hover:text-slate-200 hover:bg-ink/[0.04]";
-
 export default function App() {
   return (
     <BrowserRouter>
@@ -85,12 +81,22 @@ function Shell() {
   // 위젯 모드에서 이 창은 독 위의 '패널' — 헤더 · 사이드바 없이 본문만
   const panel = ws.mode === "widget";
   const panelModule = panel && ws.panel && ws.panel !== "settings" ? modules.find((m) => m.id === ws.panel) : undefined;
-  const showSettingsPanel = panel && ws.panel === "settings";
+  // 접히는 동안(panel = null) 창은 아직 보인다 — 옅어지는 화면이 다른 화면으로 바뀌지 않게 마지막 것을 그대로 둔다
+  const lastPanel = useRef(ws.panel);
+  if (ws.panel) lastPanel.current = ws.panel;
+  const showSettingsPanel = panel && (ws.panel ?? lastPanel.current) === "settings";
 
-  // 독에서 고른 모듈로 이동
+  // 독에서 고른 모듈로 이동 — 모듈이 열려 있었으면(모듈 → 모듈) 앱과 같은 전환 효과로
+  const prevPanel = useRef(ws.panel);
   useEffect(() => {
-    if (panelModule && pathname !== panelModule.path) navigate(panelModule.path);
-  }, [panelModule, pathname, navigate]);
+    const from = prevPanel.current;
+    prevPanel.current = ws.panel;
+    if (!panelModule || pathname === panelModule.path) return;
+    const go = () => navigate(panelModule.path);
+    if (from && from !== "settings") withPageTransition(go);
+    else go();
+  }, [ws.panel, panelModule, pathname, navigate]);
+  useLayoutEffect(pageArrived, [pathname]);
 
   // 새 상태가 그려졌다고 메인 프로세스에 알린다 → 그때 창을 보인다(앞 화면이 번쩍이지 않게)
   const ready = !panelModule || pathname === panelModule.path;
@@ -116,54 +122,26 @@ function Shell() {
   }, [panel]);
 
   return (
-    <div className="h-screen bg-app text-slate-200 font-sans selection:bg-blue-500/30 overflow-hidden flex flex-row dark:brightness-125">
-      {/* Dynamic Background — 라이트는 KS-Proof Reader처럼 번짐 없이 */}
-      {!panel && (
-        <div className="fixed inset-0 pointer-events-none light:hidden">
-          <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] rounded-full bg-blue-600/10 blur-[120px]" />
-          <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] rounded-full bg-indigo-600/10 blur-[120px]" />
-        </div>
-      )}
-
+    <div className={`h-screen ${panel ? "bg-app" : "bg-chrome"} text-slate-200 font-sans selection:bg-blue-500/30 overflow-hidden flex flex-row dark:brightness-125`}>
       {/* Sidebar (LNB) */}
       {!panel && (
-        <div className="w-52 bg-sidebar border-r border-line backdrop-blur-3xl flex flex-col pt-8 pb-4 relative z-50">
-          <div className="px-4 mb-8 draggable">
+        <div className="w-46 shrink-0 flex flex-col pt-7 pb-4 relative z-50">
+          <div className="px-5 mb-7 draggable">
             <img
               src={theme === "light" ? logoLight : logo}
               alt="utility"
               draggable={false}
-              className="w-32 select-none pointer-events-none"
+              className="w-27 select-none pointer-events-none"
             />
           </div>
 
           {/* Navigation — driven entirely by the module registry */}
-          <div className="flex-1 flex flex-col gap-2 px-3">
-            {modules.map((mod) => {
-              const Icon = mod.icon;
-              return (
-                <NavLink
-                  key={mod.id}
-                  data-accent={mod.accent}
-                  to={mod.path}
-                  end={mod.path === "/"}
-                  className={({ isActive }) =>
-                    `flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all duration-300 text-base ${
-                      isActive ? ACTIVE : INACTIVE
-                    }`
-                  }
-                >
-                  <Icon className="w-[30px] h-[30px] shrink-0" />
-                  <span>{mod.label}</span>
-                </NavLink>
-              );
-            })}
-          </div>
+          <Nav pathname={pathname} />
 
           {/* Auto-update reminder while the update dialog is closed */}
           <UpdatePill u={update} />
 
-          <div className="px-4 mt-auto">
+          <div className="px-5 mt-auto">
             <div className="text-[13px] text-slate-500">© kim daekyung</div>
             <div className="text-[13px] text-slate-600 font-mono mt-1">version {__APP_VERSION__}</div>
           </div>
@@ -174,14 +152,12 @@ function Shell() {
       <div className="flex-1 flex flex-col relative z-10 overflow-hidden">
         {/* Header (Window Controls) */}
         {!panel && (
-          <div className="h-14 flex items-center justify-between px-6 draggable border-b border-line bg-header">
-            <div className="flex-1 flex items-center">
-              {hasWidget() && <WidgetButtons onSettings={() => setSettingsOpen(true)} />}
-            </div>
+          <div className="h-14 shrink-0 flex items-center justify-end pl-4 pr-5 draggable">
             <div className="flex items-center gap-3 no-drag">
-              {/* KS-Proof Reader처럼 창 버튼 왼쪽, 24px 띄워서 */}
-              <div className="mr-3 flex">
+              {/* [테마][미니 위젯 | ⚙] — 창 버튼과는 24px 띄워서 */}
+              <div className="mr-3 flex items-center gap-3">
                 <ThemeToggle />
+                {hasWidget() && <WidgetButtons onSettings={() => setSettingsOpen(true)} />}
               </div>
               <button
                 onClick={minimizeApp}
@@ -202,7 +178,7 @@ function Shell() {
         )}
 
         {/* Page Routing — pages render their own 3-column grid. 위젯 설정 패널일 때는 숨겨 둔다(작업은 계속). */}
-        <div className={showSettingsPanel ? "hidden" : "flex-1 overflow-hidden p-4 flex flex-col"}>
+        <div className={showSettingsPanel ? "hidden" : `flex-1 overflow-hidden flex flex-col ${panel ? "p-4" : "ks-canvas p-4"}`}>
           <KeepAliveRoutes />
         </div>
         {showSettingsPanel && (
@@ -219,7 +195,56 @@ function Shell() {
   );
 }
 
-/** 헤더 왼쪽: [미니 위젯 | ⚙] — 위젯으로 전환 · 위젯 설정 */
+/** 사이드바 메뉴 — 고른 표시(뒤판)는 하나뿐이고, 모듈을 바꾸면 새 자리로 미끄러지며 그 모듈 색으로 바뀐다. */
+function Nav({ pathname }: { pathname: string }) {
+  const navigate = useNavigate();
+  const list = useRef<HTMLDivElement>(null);
+  const active = modules.find((m) => m.path === pathname) ?? modules[0];
+  const [at, setAt] = useState<{ y: number; h: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = list.current?.querySelector<HTMLElement>(`[data-id="${active.id}"]`);
+    if (el) setAt({ y: el.offsetTop, h: el.offsetHeight });
+  }, [active.id]);
+  return (
+    <div ref={list} className="relative flex-1 flex flex-col gap-1 px-3">
+      {at && (
+        <span
+          data-accent={active.accent}
+          className="ks-opt absolute left-3 right-3 top-0 !transition-all !duration-[320ms] ease-[var(--ease-out)]"
+          data-on="true"
+          style={{ height: at.h, transform: `translateY(${at.y}px)` }}
+        />
+      )}
+      {modules.map((mod) => {
+        const Icon = mod.icon;
+        return (
+          <NavLink
+            key={mod.id}
+            data-id={mod.id}
+            data-accent={mod.accent}
+            to={mod.path}
+            end={mod.path === "/"}
+            draggable={false}
+            onClick={(e) => {
+              e.preventDefault();
+              if (mod.path !== pathname) withPageTransition(() => navigate(mod.path));
+            }}
+            className={({ isActive }) =>
+              `group relative h-[50px] shrink-0 flex items-center gap-2.5 px-3 rounded-[11px] transition-colors duration-200 text-base ${
+                isActive ? "text-mod-label font-bold" : "text-slate-400 hover:text-slate-200 hover:bg-ink/[0.05]"
+              }`
+            }
+          >
+            <Icon className="w-[30px] h-[30px] shrink-0 transition-transform duration-300 ease-[var(--ease-spring)] group-hover:scale-110" />
+            <span>{mod.label}</span>
+          </NavLink>
+        );
+      })}
+    </div>
+  );
+}
+
+/** 헤더 오른쪽, 테마 스위치 옆: [미니 위젯 | ⚙] — 위젯으로 전환 · 위젯 설정 */
 function WidgetButtons({ onSettings }: { onSettings: () => void }) {
   return (
     <div className="no-drag flex items-center h-8 rounded-full bg-fill border border-line overflow-hidden">

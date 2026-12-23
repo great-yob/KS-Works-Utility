@@ -1,9 +1,12 @@
 import React, { useState, useRef, DragEvent } from "react";
-import { FileText, Sliders, Terminal, AlertCircle, CheckCircle } from "lucide-react";
+import { UploadCloud, Sliders, Terminal, AlertCircle, CheckCircle } from "lucide-react";
 import { ActiveFileState, TargetOption } from "../types";
 import { OpenFolderButton, StartButton } from "../components/ActionButtons";
 import { FileIcon } from "../components/AppIcons";
 import ResetButton from "../components/ResetButton";
+import { DropZone, Panel } from "../components/Panel";
+import { OptionCard } from "../components/Options";
+import { tileIn } from "../fx";
 import LogView, { fromText, type LogTone } from "../components/LogView";
 import { useReportBusy } from "../widget/useWidget";
 import { readNdjson } from "../api";
@@ -44,16 +47,10 @@ export default function PdfCompressor() {
     return option ? option.value : 5;
   };
 
-  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+  const handleDragOver = (e: DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
     setDragActive(true);
-  };
-
-  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragActive(false);
   };
 
   const selectFile = (file: File) => {
@@ -61,7 +58,7 @@ export default function PdfCompressor() {
     setFileState({ file, name: file.name, size: file.size, status: "selected" });
   };
 
-  const handleDrop = async (e: DragEvent<HTMLDivElement>) => {
+  const handleDrop = async (e: DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
     setDragActive(false);
@@ -173,35 +170,27 @@ export default function PdfCompressor() {
   const pct = progress && progress.pages ? Math.round((progress.page / progress.pages) * 100) : 0;
 
   return (
-    <div className="grid grid-cols-[3fr_7fr] gap-4 flex-1 min-h-0 relative z-10">
+    <div className="ks-page grid grid-cols-[minmax(0,3fr)_minmax(0,7fr)] gap-3 flex-1 min-h-0 relative z-10">
 
       {/* ===== 옵션 ===== */}
-      <section className="bg-well border border-line rounded-2xl p-4 flex flex-col min-h-0">
-        <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-3 flex items-center gap-2 shrink-0">
-          <Sliders className="w-[18px] h-[18px] text-mod-400" /> 옵션
-          <ResetButton onClick={resetOptions} title="옵션 초기화" />
-          </h3>
+      <Panel slot="options" icon={Sliders} title="옵션" right={<ResetButton onClick={resetOptions} title="옵션 초기화" />}>
         <div className="flex-1 overflow-auto terminal-scroll pr-1 -mr-1">
           <div className="grid grid-cols-1 gap-2">
             {TARGET_OPTIONS.map((option) => (
-              <button
+              <OptionCard
                 key={option.id}
                 id={`target-opt-${option.id}`}
+                on={targetSizeId === option.id}
                 onClick={() => setTargetSizeId(option.id)}
                 disabled={busy}
-                className={`px-3 py-2.5 rounded-xl border transition-all text-left no-drag disabled:opacity-50 ${targetSizeId === option.id
-                    ? "bg-mod-500/20 border-mod-400/30 text-mod-400 font-semibold shadow-md shadow-mod-500/15"
-                    : "bg-fill border-transparent hover:bg-fill-strong text-slate-300 font-medium"
-                  }`}
-              >
-                <span className="block text-base">{option.label}</span>
-                <span className="text-[13px] opacity-70">{option.badge}</span>
-              </button>
+                label={option.label}
+                desc={option.badge}
+              />
             ))}
           </div>
 
           {targetSizeId === "custom" && (
-            <div className="mt-2 bg-fill border border-line-strong p-3 rounded-xl">
+            <div className="ks-menu-in ks-well mt-2 p-3">
               <input
                 id="custom-size-input"
                 type="number"
@@ -211,45 +200,36 @@ export default function PdfCompressor() {
                 value={customSize}
                 disabled={busy}
                 onChange={(e) => setCustomSize(e.target.value)}
-                className="bg-shade/40 border border-line-strong rounded-lg py-1.5 px-3 text-base focus:outline-none focus:border-mod-400 text-mod-300 w-full no-drag"
+                className="bg-control border border-line-strong rounded-lg py-1.5 px-3 text-base focus:outline-none focus:border-mod-400 text-mod-300 w-full no-drag"
                 placeholder="MB"
               />
               <span className="text-[13px] text-slate-400 mt-1 block">MB 단위로 입력</span>
             </div>
           )}
         </div>
-      </section>
+      </Panel>
 
       {/* ===== Right: 파일(2) / 결과(3) ===== */}
-      <div className="grid grid-rows-[minmax(0,2fr)_minmax(0,5fr)] gap-4 min-h-0">
+      <div className="grid grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,2fr)_minmax(0,5fr)] gap-3 min-h-0 min-w-0">
 
         {/* ----- 파일 ----- */}
-        <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
-          <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-            <FileText className="w-[18px] h-[18px] text-mod-400" /> 파일
-            <ResetButton onClick={resetFiles} disabled={busy} title="파일 초기화" />
-          </h3>
-
+        <Panel
+          slot="files"
+          icon={UploadCloud}
+          title="파일"
+          drop={!fileState.file ? { active: dragActive, onOver: handleDragOver, onLeave: () => setDragActive(false), onDrop: handleDrop } : undefined}
+          attached={fileState.name}
+          right={<ResetButton onClick={resetFiles} disabled={busy} title="파일 초기화" />}
+        >
           <div className="flex-1 flex flex-col min-h-0">
             {!fileState.file ? (
-              <div
-                id="dropzone"
-                onDragOver={handleDragOver}
-                onDragLeave={handleDragLeave}
-                onDrop={handleDrop}
-                onClick={() => fileInputRef.current?.click()}
-                className={`flex-1 min-h-[70px] border-2 border-dashed rounded-2xl flex flex-col items-center justify-center text-center px-3 transition-all cursor-pointer no-drag ${dragActive
-                    ? "border-mod-400 bg-mod-500/10"
-                    : "border-line-strong hover:border-ink/20 hover:bg-ink/[0.03]"
-                  }`}
-              >
+              <>
                 <input id="file-input" type="file" ref={fileInputRef} onChange={handleFileChange} accept=".pdf,application/pdf" className="hidden" />
-                <FileIcon kind="pdf" className="w-12 h-12 mb-1.5" />
-                <p className="text-ink text-sm font-medium">PDF 파일 첨부</p>
-              </div>
+                <DropZone kinds={["pdf"]} title="PDF 파일 첨부" active={dragActive} many={false} onClick={() => fileInputRef.current?.click()} />
+              </>
             ) : (
-              <div className="flex-1 flex flex-col gap-2 min-h-0 justify-center">
-                <div className="flex items-center gap-2 bg-fill rounded-xl p-2.5 min-w-0">
+              <div className="flex-1 flex flex-col gap-2.5 min-h-0 justify-center">
+                <div key={fileState.name} ref={tileIn} className="ks-tile flex-1 min-h-0">
                   <FileIcon kind="pdf" className="w-9 h-9 shrink-0" />
                   <div className="min-w-0 text-left">
                     <p className="text-ink text-sm font-semibold truncate">{fileState.name}</p>
@@ -275,15 +255,15 @@ export default function PdfCompressor() {
             )}
           </div>
 
-        </section>
+        </Panel>
 
         {/* ----- 진행 및 결과 ----- */}
-        <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
-          <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-            <Terminal className="w-[18px] h-[18px] text-mod-400" /> 진행 및 결과
-            <ResetButton onClick={resetResult} disabled={busy} title="결과 초기화" />
-          </h3>
-
+        <Panel
+          slot="result"
+          icon={Terminal}
+          title="진행 및 결과"
+          right={<ResetButton onClick={resetResult} disabled={busy} title="결과 초기화" />}
+        >
           {/* status block (compact) */}
           <div className="shrink-0 mb-3 flex items-center justify-center min-h-[64px]">
             {fileState.status === "compressing" && (
@@ -331,12 +311,12 @@ export default function PdfCompressor() {
           />
 
           {/* actions */}
-          <div className="flex gap-2 mt-3 shrink-0">
-            {fileState.status === "success" && savedFolder && (
+          {fileState.status === "success" && savedFolder && (
+            <div className="flex mt-2.5 shrink-0">
               <OpenFolderButton path={savedFolder} />
-            )}
-          </div>
-        </section>
+            </div>
+          )}
+        </Panel>
 
       </div>
     </div>
