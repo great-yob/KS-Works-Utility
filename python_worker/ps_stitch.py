@@ -974,7 +974,24 @@ def _ring_unit(g) -> list:
 _STROKE_KEY = b" I K"
 _STROKE = re.compile(rb"N (-?\d+) (-?\d+) M (-?\d+) (-?\d+) I K[ \t]*\r?\n")
 STROKE_MIN = 64                 # 이만큼 이어진 가로선부터 줄로 그린 글자로 본다
+STROKE_ROWS = 8                 # 글자는 장치 줄이 위아래로 빈틈없이 쌓인다(실측 83~216줄) — 이보다 적으면 점선
 STROKE_LINE = 8                 # 바꾼 PS 한 줄에 넣는 선 수
+
+
+def _stacked(ys) -> bool:
+    """가로선들이 위아래로 맞붙은 장치 줄 STROKE_ROWS개 이상에 걸쳐 있나.
+
+    표의 점선 테두리도 같은 꼴의 짧은 선 수십~수백 개다(2010 실측: `N x y M x+8 y I K`를 20 간격으로) —
+    다만 한 줄에 늘어설 뿐이다. 이걸 글자로 세어 글자가 멀쩡한 2010 문서에 '줄무늬 글자 12곳'이라고
+    알렸다(2026-12-23 사용자 신고: 어떤 글자인지 찾을 수 없음 — 다섯 쪽 모두 점선 테두리였다).
+    2010도 『 』는 줄로 그리므로(83~89줄) 버전으로는 가르지 못한다."""
+    run, last = 0, None
+    for y in sorted(set(ys)):
+        run = run + 1 if last is not None and y == last + 1 else 1
+        if run >= STROKE_ROWS:
+            return True
+        last = y
+    return False
 
 
 def _strokes(page: bytes) -> list:
@@ -995,7 +1012,7 @@ def _strokes(page: bytes) -> list:
             run.append(n)
             pos = n.end()
         lines = [tuple(map(int, r.groups())) for r in run]
-        if len(run) >= STROKE_MIN and all(b == d for _, b, _, d in lines):
+        if len(run) >= STROKE_MIN and all(b == d for _, b, _, d in lines) and _stacked(b for _, b, _, _ in lines):
             xs = [v for a, _, c, _ in lines for v in (a, c)]
             ys = [b for _, b, _, _ in lines]
             out.append(dict(start=run[0].start(), end=pos, lines=[(a, b, c) for a, b, c, _ in lines],

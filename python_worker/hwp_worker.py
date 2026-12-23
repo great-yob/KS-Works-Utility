@@ -1899,6 +1899,7 @@ def _page_fields(pages: list, note: str = None, approx: bool = False) -> dict:
     page          = 문서에 인쇄되는 쪽 번호(사용자가 한글에서 보는 번호)
     physicalPage  = 문서의 몇 번째 쪽인지. '새 번호로 시작' 때문에 다를 때만 넣는다.
     pages         = 같은 그림이 여러 곳에 쓰였을 때 인쇄 번호 전체
+    physicalPages = 그때의 물리 쪽 전체(pages와 같은 순서)
     pageNote      = 쪽을 못 매기는 쓰임새('채우기' 등). 쪽이 없을 때만.
     """
     if not pages:
@@ -1909,6 +1910,7 @@ def _page_fields(pages: list, note: str = None, approx: bool = False) -> dict:
         out["physicalPage"] = physical
     if len(pages) > 1:
         out["pages"] = [d for d, _ in pages]
+        out["physicalPages"] = [p for _, p in pages]
     if approx:
         out["pageApprox"] = True     # 여러 쪽에 걸친 표 뒤라 실제보다 작게 나올 수 있다
     return out
@@ -1917,7 +1919,9 @@ def emit_approx(page_map):
     """쪽 번호가 근사치가 되는 지점을 한 번 알립니다(여러 쪽에 걸친 표가 있는 문서)."""
     start = getattr(page_map, "approx_from", None)
     if start:
-        _print_json({"event": "approx", "fromPage": start})
+        numbering = getattr(page_map, "numbering", None)
+        printed = numbering.at(start) if numbering else start
+        _print_json({"event": "approx", **_page_fields([(printed, start)])})
 
 
 def emit_unused(names: list):
@@ -1994,12 +1998,9 @@ def link_output(processor, output_path: str):
                      "error": f"링크 걸기 실패 — 그림은 문서에 그대로 둡니다: {e}"})
         return
     for pic in result["pictures"]:
-        # 파일 이름이 실제 쪽(문서의 몇 번째 쪽)으로 붙으므로 로그 칩도 실제 쪽으로 보낸다.
-        # 인쇄 번호가 다르면 printedPage로 따로 알린다(칩 툴팁).
-        fields = _page_fields([(physical, physical) for _, physical in pic.pages], pic.note)
-        if pic.pages and pic.pages[0][0] != pic.pages[0][1]:
-            fields["printedPage"] = pic.pages[0][0]
-        _print_json({"event": "link", "name": pic.name, "from": pic.label, **fields})
+        # 파일 이름의 쪽은 실제 쪽(문서의 몇 번째 쪽 = 로그 칩의 툴팁)이다.
+        _print_json({"event": "link", "name": pic.name, "from": pic.label,
+                     **_page_fields(pic.pages, pic.note)})
     _print_json({"event": "linkDone", "linked": len(result["pictures"]),
                  "folder": result["folder"], "folderPath": result["folderPath"],
                  "kept": [f"{name} ({fmt})" for name, fmt in result["kept"]][:30],

@@ -654,6 +654,32 @@ class Hangul:
         self.run("MoveDocEnd")
         return tuple(self.hwp.GetPos())
 
+    def numbers(self, mark, start: int, end: int) -> dict:
+        """합본의 start·end번째 쪽에 찍히는 한글 쪽번호 {startNumber, endNumber}. 못 읽으면 빈 dict.
+
+        문서마다 쪽번호가 새로 시작하므로 '합본의 몇 번째 쪽'만으로는 한글에서 찾기 어렵다(로그의 쪽 칩).
+        mark = 이 문서를 넣기 직전의 문서 끝(None = 첫 문서). 캐럿은 읽기 전 자리로 되돌린다."""
+        try:
+            info = self.hwp.XHwpDocuments.Active_XHwpDocument.XHwpDocumentInfo
+            back = tuple(self.hwp.GetPos())
+            try:
+                self.hwp.SetPos(*(mark or (0, 0, 0)))
+                for _ in range(4):                      # 빈 쪽·간지를 지나 이 문서의 첫 쪽까지
+                    if int(info.CurrentPage) + 1 >= start:
+                        break
+                    self.run("MovePageDown")
+                if int(info.CurrentPage) + 1 != start:
+                    return {}
+                first = int(self.hwp.KeyIndicator()[3])
+                self.run("MoveDocEnd")
+                if int(info.CurrentPage) + 1 != end:
+                    return {}
+                return {"startNumber": first, "endNumber": int(self.hwp.KeyIndicator()[3])}
+            finally:
+                self.hwp.SetPos(*back)
+        except Exception:
+            return {}
+
     def rollback(self, mark):
         self.hwp.SetPos(*mark)
         self.run("MoveSelDocEnd")
@@ -979,9 +1005,10 @@ def _kill_tree(pid: int):
         _kill(pid)
 
 
-def _page_prefix(data: dict) -> str:
-    page = data.get("page")
-    return f"{page}p " if isinstance(page, int) else ""
+def _issue(text: str, data: dict = None) -> dict:
+    """확인할 그림 한 줄: {text, page?, physicalPage?, …} — 쪽 필드는 정리 워커의 것 그대로(_page_fields)."""
+    keep = ("page", "physicalPage", "pages", "physicalPages", "pageApprox")
+    return {"text": text, **{k: data[k] for k in keep if data and k in data}}
 
 
 def clean_file(path: str, output: str, mode: str, size_adjust: bool, timeout: float) -> dict:
@@ -1023,11 +1050,9 @@ def clean_file(path: str, output: str, mode: str, size_adjust: bool, timeout: fl
                 result["converted"] += 1
             else:
                 result["failed"] += 1
-                result["issues"].append(f"{_page_prefix(data)}{data.get('name', '')}: "
-                                        f"{data.get('message') or '변환 실패'}")
+                result["issues"].append(_issue(f"{data.get('name', '')}: {data.get('message') or '변환 실패'}", data))
         elif event == "rotate" and not data.get("success"):
-            result["issues"].append(f"{_page_prefix(data)}{data.get('name', '')}: "
-                                    f"{data.get('message', '회전 그대로 둠')}")
+            result["issues"].append(_issue(f"{data.get('name', '')}: {data.get('message', '회전 그대로 둠')}", data))
         elif event == "rotateDone":
             result["rotated"] = int(data.get("fixed") or 0)
         elif event == "sizeDone":
@@ -1046,7 +1071,7 @@ def clean_file(path: str, output: str, mode: str, size_adjust: bool, timeout: fl
         return result
     if done and os.path.isfile(output) and os.path.getsize(output) > 0:
         result["ok"] = True
-        result["issues"].extend(errors)          # 회전 기록 실패 등 — 결과는 쓰되 알린다
+        result["issues"].extend(_issue(e) for e in errors)          # 회전 기록 실패 등 — 결과는 쓰되 알린다
     else:
         result["message"] = errors[0] if errors else "정리 결과 파일이 만들어지지 않음"
     return result
@@ -1289,6 +1314,7 @@ def _merge_session(job: dict, watch: Watchdog, result: dict):
             extra = infos[i]["extra"]
             src, tail = prepared.get(i, used.get(i, path)), i in prepared
             placed = []                         # (종류, 쪽) — 이 파일이 성공해야 내보낸다
+            mark = None                         # 넣기 직전의 문서 끝(첫 문서는 없음)
             timeout = file_timeout(path)
             where = {"step": "insert", "index": i, "path": path, "name": name}
 
@@ -1300,7 +1326,7 @@ def _merge_session(job: dict, watch: Watchdog, result: dict):
                     for kind, page in placed:
                         emit(kind, index=i, name=name, title=infos[i]["title"], page=page)
                     emit("file", index=i, path=path, name=name, ok=True, start=start, end=end,
-                         pages=got, expected=expected, mismatch=got != expected)
+                         **hangul.numbers(mark, start, end), pages=got, expected=expected, mismatch=got != expected)
                 else:
                     tally["failed"] += 1
                     emit("file", index=i, path=path, name=name, ok=False, message=message)

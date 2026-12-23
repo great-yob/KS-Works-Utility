@@ -17,6 +17,7 @@ import { Lane, Lanes, RunRing, StepChecks } from "../components/RunProgress";
 import LogView, { log, CHIP_BASE, type LogEntry } from "../components/LogView";
 import { useReportBusy } from "../widget/useWidget";
 import { readNdjson } from "../api";
+import { pageLabel } from "../pageLabel";
 
 /**
  * PDF 변환 (KS-AutoCover 이식). 고른 버전의 한글을 숨겨 띄워 문서를 열고 Adobe PDF 프린터로 인쇄한다 —
@@ -155,11 +156,11 @@ const STATUS_BADGE: Record<Exclude<ScanFile["status"], "ok">, string> = {
 const collator = new Intl.Collator("ko", { numeric: true, sensitivity: "base" });
 const keyOf = (p: string) => p.toLowerCase();
 
-/** " · 3, 15, 61쪽" — 많으면 앞 8개 + " 외 N곳" */
-const pageList = (pages: unknown): string => {
+/** " · 36, 40쪽(한글) · 40, 44p(PDF)" — pages = PDF 쪽, hangulPages = {PDF 쪽: 한글 쪽번호}(모르면 PDF 쪽만) */
+const pageList = (pages: unknown, hangulPages: Record<string, number> = {}): string => {
   if (!Array.isArray(pages) || pages.length === 0) return "";
-  const head = pages.slice(0, 8).join(", ");
-  return ` · ${head}쪽${pages.length > 8 ? ` 외 ${pages.length - 8}곳` : ""}`;
+  const numbers = pages.map((p) => hangulPages[p]);
+  return ` · ${pageLabel(numbers.every((n) => n !== undefined) ? numbers : [], pages)}`;
 };
 
 /** 지난 변환의 결과·진행 표시를 지운 파일 */
@@ -326,7 +327,7 @@ export default function HwpToPdf() {
     setLive(null);
     setRunOrder(order);
     const fontLabel = FONT_OPTIONS.find((o) => o.id === options.font)?.label;
-    const rangeLabel = range ? ` · 쪽번호 ${range.text}` : "";
+    const rangeLabel = range ? ` · 한글 쪽번호 ${range.text}` : "";
     addLogs(log("시작", `한글 ${options.version} · 글꼴 ${fontLabel}${rangeLabel} · 문서 ${selected.length}개`));
     if (held) addLogs(log("제외", `HWPX ${held}개 — 한글 2007은 HWPX를 열 수 없음 (2010 · 2022로 변환)`, "warn"));
 
@@ -392,7 +393,7 @@ export default function HwpToPdf() {
             data.index,
             log(
               "쪽",
-              `쪽번호 ${data.text} → ${data.pages}쪽 변환 (${more ? "같은 번호가 여러 곳" : "없는 번호는 건너뜀"})`,
+              `한글 쪽번호 ${data.text} → PDF 총 ${data.pages}쪽 (${more ? "같은 번호가 여러 곳" : "없는 번호는 건너뜀"})`,
               more ? "warn" : "info"
             )
           );
@@ -430,15 +431,15 @@ export default function HwpToPdf() {
           if (data.alphas) lines.push(log("투명", `투명도 ${data.alphas}개 바로잡음`, "success"));
           // 2022의 HFT 글자: 가는 가로줄 수만 개(줄무늬) → 채운 경로 하나(ps_stitch._strokes). 빠른 방식(HftMode)의
           // 투명 비트맵 글자를 색 마스크로 바꾼 것(_xors)은 늘 하는 일이라 알리지 않고, 못 바꾼 것만 알린다.
-          if (data.glyphs) lines.push(log("글자", `줄무늬 글자 ${data.glyphs}곳 바로잡음${pageList(data.glyphPages)}`, "success"));
+          if (data.glyphs) lines.push(log("글자", `줄무늬 글자 ${data.glyphs}곳 바로잡음${pageList(data.glyphPages, data.hangulPages)}`, "success"));
           if (data.glyphSkipped) lines.push(log("글자", `HFT 글자 ${data.glyphSkipped}곳 바로잡지 못함`, "warn"));
           if (data.skipped) {
-            const where = pageList(data.skippedPages);
+            const where = pageList(data.skippedPages, data.hangulPages);
             const why = data.message ? ` — ${data.message}` : "";
             lines.push(log("조각", `찢어진 채 남음 ${data.skipped}개${where}${why}`, "warn"));
           }
           if (data.alphaSkipped) {
-            const where = pageList(data.alphaPages);
+            const where = pageList(data.alphaPages, data.hangulPages);
             const why = data.alphaMessage ? ` — ${data.alphaMessage}` : "";
             lines.push(log("투명", `투명도 그대로 남음 ${data.alphaSkipped}개${where}${why}`, "warn"));
           }

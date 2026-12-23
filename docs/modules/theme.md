@@ -10,7 +10,7 @@ Added 2026-12-14 (after v1.4.5). Owner decisions then: dark stays as it was, lig
 - `src/assets/logo-light.png` — `logo.png` with the white "KS Works" letters recoloured `#1A1D23` (they vanish on white otherwise).
 
 ## Surfaces (redesign 2026-12-23, owner: "맥북의 전문가툴")
-Five layers, each one step nearer the hand. Depth comes from these layers, one hairline and one shadow each — no decorative glow (the blurred blobs behind the app are gone).
+Five layers, each one step nearer the hand. Depth comes from these layers, one hairline and one shadow each — no decorative glow (the blurred blobs behind the app are gone). **Buttons and option cards (`.ks-opt`, sidebar thumb, dropdown) have nothing outside their border** — no drop shadow, no ring in the module colour when selected (owner, 2026-12-23); selected = fill + border + mark. Keyboard focus is the one ring there is: `:focus-visible` in `index.css`, 2 px in the module colour drawn inside the border (Electron's default is orange `rgb(229,151,0)` and shows up after any key press, e.g. a screenshot shortcut); the start button has it outside.
 
 | Layer | Token | dark (stored; shown ×1.25) | light | What |
 |---|---|---|---|---|
@@ -32,7 +32,7 @@ All effects use `--ease-out`, `--ease-spring` and 0.1–0.45 s; `ks-*` classes i
   - Groups lose the card's own shadow → `box-shadow: var(--sh-panel)` on the group, except 표지 제작's `pages` (it has no partner on other pages and showed as an empty grey box).
 - **Entrances run once.** Keep-alive hides pages with `display: none`, and a CSS animation starts over each time the page is shown. One-shot effects therefore use `element.animate` with a `WeakSet` guard, as a `ref`: `rowIn` (file rows, 38 ms apart), `tileIn` (single file card, 폴더 열기; grows at most 10 px a side, the panel's padding is 14).
 - **Attaching files**: dragging over → the dashes run, the area lights up under the cursor and the panel gets a module-coloured edge; dropped → a ripple from the drop point, the edge flashes, rows land one by one, and `✓ N개 첨부됨` stands beside the title for 2.4 s. The chip is the confirmation for people who looked away or used the file dialog.
-- **Start button** (`StartButton`): when it becomes ready it pops, the other panels dim to 45 % for 0.9 s, then a lime halo breathes and the ▶ nudges until it is pressed. `calm` = enabled but quiet: every `다시 …`, and the less important of two buttons (표지 제작). It must not call when the job is already done, or the eye goes there instead of to the result.
+- **Start button** (`StartButton`): when it becomes ready it pops, the other panels dim to 45 % for 0.9 s, then a lime halo breathes and the ▶ nudges until it is pressed. The halo is narrow (~8 px; the first 25 px version was too wide) and the light that sweeps over the button runs **only while hovered** (owner, 2026-12-23), on any enabled start button. `calm` = enabled but quiet: every `다시 …`, and the less important of two buttons (표지 제작). It must not call when the job is already done, or the eye goes there instead of to the result.
 - `prefers-reduced-motion`: no movement, the halo is steady. Test pages in a **foreground** tab: several headless tabs at once throttle painting and give half-finished frames (a grey label on the lime button, a chip without its ✓).
 
 ## How the colours work — write for dark, light follows

@@ -11,6 +11,7 @@ import LogView, { log, CHIP_BASE, type LogEntry } from "../components/LogView";
 import { Lane, Lanes, RunRing, StepChecks } from "../components/RunProgress";
 import { useReportBusy } from "../widget/useWidget";
 import { readNdjson } from "../api";
+import { workerPages } from "../pageLabel";
 
 /* ─────────────── 타입 ─────────────── */
 
@@ -135,25 +136,15 @@ function countTargets(images: ImageInfo[], mode: ConvertMode): number {
   return used.filter((img) => img.rotated || img.nameExt || !EXCLUDE_SELECTIVE.has(img.format)).length;
 }
 
-/** 칩에 한 번에 늘어놓을 쪽 수. 배경 그림처럼 수십 곳에 쓰이면 줄이 너무 길어집니다. */
-const MAX_LISTED_PAGES = 6;
-
 /**
- * 그림이 원본 한글 문서에서 놓인 쪽 칩("3p"). 값은 문서에 인쇄되는 쪽 번호('새 번호로 시작'
- * 반영). 여러 곳에 쓰이면 나열하고("3, 13, 45p"), 여러 쪽에 걸친 표 뒤라 장담할 수 없으면
- * 물결표("109p~"). 쪽을 매길 수 없는 쓰임새(그림 채우기·글머리표 등)는 하늘색 메모 칩.
+ * 그림이 원본 한글 문서에서 놓인 쪽 칩("181쪽(한글)", 표기는 pageLabel.ts · 문서의 몇 번째 쪽인지는 툴팁).
+ * 여러 곳에 쓰이면 나열하고, 여러 쪽에 걸친 표 뒤라 장담할 수 없으면 물결표("109쪽(한글)~").
+ * 쪽을 매길 수 없는 쓰임새(그림 채우기·글머리표 등)는 하늘색 메모 칩.
  */
 function pageInfo(data: any): Partial<LogEntry> {
-  if (typeof data.page !== "number") {
-    return data.pageNote ? { chip: data.pageNote, chipTone: "layout", chipTitle: "쪽에 놓이지 않는 쓰임새" } : {};
-  }
-  const all: number[] = Array.isArray(data.pages) && data.pages.length > 1 ? data.pages : [data.page];
-  const shown = all.slice(0, MAX_LISTED_PAGES).join(", ");
-  const rest = all.length > MAX_LISTED_PAGES ? ` 외 ${all.length - MAX_LISTED_PAGES}곳` : "";
-  return {
-    chip: `${shown}p${data.pageApprox ? "~" : ""}${rest}`,
-    chipTitle: data.physicalPage ? `문서의 ${data.physicalPage}번째 쪽` : "원본 문서의 쪽",
-  };
+  const pages = workerPages(data);
+  if (pages) return pages;
+  return data.pageNote ? { chip: data.pageNote, chipTone: "layout", chipTitle: "쪽에 놓이지 않는 쓰임새" } : {};
 }
 
 /** 스캔 요약 한 줄 — 그림 수·형식별 개수·변환 대상(·셀 배경 그림 수). 문서 이름은 위 [파일] 줄에. */
@@ -384,7 +375,7 @@ export default function HwpImageConverter() {
           } else if (data.event === "rotateDone") {
             if (data.fixed) addLogs(log("회전", `회전된 그림 ${data.fixed}개 바로 세움`, "rotate"));
           } else if (data.event === "approx") {
-            addLogs(log("안내", `${data.fromPage}쪽부터 쪽 번호는 근사치 (~ 표시, 표가 여러 쪽에 걸침)`));
+            addLogs(log("안내", `${workerPages(data)?.chip}부터 쪽은 근사치 (~ 표시, 표가 여러 쪽에 걸침)`));
           } else if (data.event === "unused") {
             const names = (data.names as string[] | undefined) ?? [];
             const more = data.count > names.length ? ` 외 ${data.count - names.length}개` : "";
@@ -393,13 +384,8 @@ export default function HwpImageConverter() {
               log("제외", `${names.join(", ")}${more}`, "info", { detail: true })
             );
           } else if (data.event === "link") {
-            // 링크를 건 그림 하나: 원래 이름 → 폴더 안 파일 이름(쪽 순서, 실제 쪽 기준).
-            // 이 줄의 칩은 파일 이름과 같은 실제 쪽이다(인쇄 번호가 다르면 printedPage).
-            const where =
-              typeof data.page === "number"
-                ? { chipTitle: `문서의 ${data.page}번째 쪽${data.printedPage ? ` · 인쇄 번호 ${data.printedPage}` : ""}` }
-                : {};
-            addLogs(log("링크", `${data.from} → ${data.name}`, "success", { ...pageInfo(data), ...where, detail: true }));
+            // 링크를 건 그림 하나: 원래 이름 → 폴더 안 파일 이름(파일 이름의 쪽 = 문서의 몇 번째 쪽, 칩 툴팁).
+            addLogs(log("링크", `${data.from} → ${data.name}`, "success", { ...pageInfo(data), detail: true }));
           } else if (data.event === "linkDone") {
             linked = data.linked || 0;
             const kept = (data.kept as string[] | undefined) ?? [];

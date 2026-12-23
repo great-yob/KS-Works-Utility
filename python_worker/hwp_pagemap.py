@@ -167,12 +167,19 @@ class _Numbering:
 
     def __init__(self):
         self.offset = 0
+        self.starts = []        # [(물리 쪽, offset)] — 다 읽은 뒤 지나간 쪽을 물을 때(at)
 
     def restart(self, physical_page: int, start_number: int):
         self.offset = start_number - physical_page
+        self.starts.append((physical_page, self.offset))
 
     def display(self, physical_page: int) -> int:
+        """지금 읽는 자리의 쪽 번호."""
         return physical_page + self.offset
+
+    def at(self, physical_page: int) -> int:
+        """문서를 다 읽은 뒤, 그 물리 쪽의 쪽 번호."""
+        return physical_page + next((o for p, o in reversed(self.starts) if p <= physical_page), 0)
 
 
 class PageMap:
@@ -191,6 +198,7 @@ class PageMap:
         self.notes: dict = {}       # 키 → 쪽을 못 매기는 쓰임새('채우기' 등)
         self.ok: bool = False
         self.approx_from = None     # 이 물리 쪽부터는 쪽 번호가 근사치(아래 설명 참고)
+        self.numbering = _Numbering()
         self.anchors: dict = {}     # 키 → [(문단번호, 글자위치)] — 한글에 정확한 쪽을 물을 좌표
         self.exact: bool = False    # 한글이 직접 알려준 쪽으로 채워졌는가
         # OLE: 스트림 번호 → (그림 번호, ...). 키는 문서가 적는 그림 번호라, 스트림 이름으로
@@ -346,7 +354,7 @@ def build_page_map_hwp(hwp_path: str) -> PageMap:
         sections.sort(key=lambda n: int(re.sub(r"\D", "", n[1]) or 0))
 
         page = 1
-        numbering = _Numbering()
+        numbering = page_map.numbering
         # 그림 채우기(배경)의 쪽을 알아내기 위한 중간 수집물.
         #   fill_pages  : 테두리/채우기 ID → 그 배경이 깔린 표 셀들의 쪽
         #   shape_pages : 문단 모양 ID     → 그 모양을 쓰는 문단들의 쪽
@@ -638,7 +646,7 @@ def build_page_map_hwpx(hwpx_path: str) -> PageMap:
             sections.sort(key=lambda n: int(re.search(r"section(\d+)\.xml$", n, re.I).group(1)))
 
             page = 1
-            numbering = _Numbering()
+            numbering = page_map.numbering
             para_index = -1             # 본문 전체 기준 최상위 문단 번호(한글 SetPos용)
             for section in sections:
                 try:

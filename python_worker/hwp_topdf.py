@@ -67,7 +67,7 @@ from collections import deque
 
 from hwp_merge import (_attach_newer, created_pid, _exe_major, _installed_hangul_exes, _registered_hangul_exe,
                        inspect_file)
-from hwp_pageapi import SECURITY_MODULE_NAME, _install_dir, ensure_security_module
+from hwp_pageapi import SECURITY_MODULE_NAME, _install_dir, _keep_hidden, ensure_security_module
 
 PRINTER = "Adobe PDF"
 FORM = "KS-Works-Utility PDF"           # 이 프로그램이 쓰는 사용자 정의 용지 하나
@@ -163,6 +163,7 @@ class Result:
         self.paper = None           # 첫 구역 용지 (폭, 높이) HWPUNIT — 만든 PDF의 판형 확인용
         self.pages = 0              # 문서 쪽 수(한글 PageCount, 모르면 0) — 쪽 선택이면 인쇄할(한 뒤엔 인쇄한) 쪽 수
         self.sent = -1              # 인쇄 대기열로 보낸 쪽 수(마지막으로 알린 값)
+        self.numbers = []           # PDF 한 장마다의 한글 쪽번호(_page_numbers) — 로그의 쪽 병기용, 모르면 빈 목록
         self.range_noted = False    # 쪽 선택: 입력과 다른 쪽 수를 알렸다(다시 인쇄해도 한 번만)
 
     @property
@@ -1249,7 +1250,11 @@ class _Distiller(threading.Thread):
                     reasons.append(w)
             return fatal or "; ".join(reasons[:3])
 
-        emit("stitch", index=r.index, ok=bool(merged) and not fatal, groups=groups, grads=grads, alphas=alphas,
+        # PDF 쪽 → 한글 쪽번호. 장수가 다르면(2022의 쪽 선택은 쪽번호가 찍힌 쪽만 인쇄) 짝을 모르므로 싣지 않는다.
+        told = {t["page"] for t in merged} | {pg for pg, _ in skipped.values()}
+        known = r.numbers if len(r.numbers) == (ps_pages(r.ps) or r.pages) else []
+        emit("stitch", index=r.index, hangulPages={pg + 1: known[pg] for pg in sorted(told) if pg < len(known)},
+             ok=bool(merged) and not fatal, groups=groups, grads=grads, alphas=alphas,
              pieces=pieces, pages=sorted({t["page"] + 1 for t in merged}),
              jpeg=sum(1 for t in merged if t.get("jpeg")),
              skipped=len(torn), skippedPages=sorted({pg + 1 for pg, _ in torn.values()}),
@@ -1575,6 +1580,35 @@ def _page_count(hwp) -> int:
         return 0
 
 
+PAGE_SCAN_LIMIT = 10                    # s — 쪽번호를 읽는 시간 상한(숨긴 창 실측: 쪽당 2 ms)
+
+
+def _page_numbers(hwp, pid) -> list:
+    """연 문서의 쪽마다 한글 쪽번호: [첫째 쪽의 번호, 둘째 쪽의 번호, …]. 끝까지 읽지 못하면 빈 목록.
+
+    로그가 한글 쪽과 PDF 쪽을 함께 보여 주려면 둘의 대응표가 필요하다('새 번호로 시작'·구역 때문에
+    문서마다 다르다). 캐럿을 한 쪽씩 넘기며 상태 줄의 쪽번호를 읽는다 — 2010·2022 모두 466쪽 1초 안팎.
+    2010은 창이 보이면 쪽마다 다시 그려 30배 느리므로(182쪽 11.7 s → 0.4 s) 숨기고, 읽는 사이 다시
+    뜨는 창도 숨긴다."""
+    try:
+        total = int(hwp.PageCount)
+        info = hwp.XHwpDocuments.Active_XHwpDocument.XHwpDocumentInfo
+        deadline = time.monotonic() + PAGE_SCAN_LIMIT
+        numbers = []
+        hwp.SetPos(0, 0, 0)
+        while True:
+            if int(info.CurrentPage) != len(numbers) or time.monotonic() > deadline:
+                return []
+            if len(numbers) % 10 == 0:
+                _keep_hidden(hwp, pid)
+            numbers.append(int(hwp.KeyIndicator()[3]))
+            if len(numbers) >= total:
+                return numbers
+            hwp.HAction.Run("MovePageDown")
+    except Exception:
+        return []
+
+
 class _Worker:
     """숨긴 한글 하나 — 묶음의 파일을 하나씩 가져가 변환."""
 
@@ -1748,11 +1782,17 @@ class _Worker:
                 r.pages = 0                             # opened가 알린 어림값(입력한 쪽 수)을 거둔다
                 emit("pages", index=r.index, pages=0)
                 hint = " (한글 2022는 쪽번호가 찍힌 쪽만)" if self.batch.engine.get("major") == 12 else ""
-                raise PdfError(f"쪽번호 {range_text(page_range)}인 쪽이 없습니다{hint}")
+                raise PdfError(f"한글 쪽번호 {range_text(page_range)}인 쪽이 없습니다{hint}")
         if not drained:
             raise PdfError("인쇄 작업이 끝나지 않았습니다")
         if not os.path.isfile(r.ps) or os.path.getsize(r.ps) == 0:
             raise PdfError("한글이 인쇄 파일을 만들지 못했습니다")
+        self._busy()
+        numbers = _page_numbers(hwp, self.pid)          # 인쇄 차례는 이미 넘겼다 — 다음 문서를 막지 않는다
+        if page_range:                                  # PDF에는 그 쪽번호인 쪽만 문서 순서대로 들어 있다
+            numbers = [n for n in numbers if page_range[0] <= n <= page_range[1]]
+        r.numbers = numbers
+        self._idle()
         self.batch.printed(self, r, printed)
         self._busy()
         hwp.Clear(1)

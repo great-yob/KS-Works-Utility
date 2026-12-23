@@ -4,6 +4,8 @@
  * 워커에 title을 새로 만들면 WHY에도 짧은 말을 넣는다(없으면 title에서 '— …'와 '(N곳)'을 뗀 글).
  */
 
+import { inHangul, inPdf } from "../pageLabel";
+
 export type Loc = {
   text: string;
   page: string;
@@ -138,9 +140,9 @@ export function place(l: Loc | undefined): string[] {
   const hangul = both.find((x) => x.src.startsWith("한글") && known(x.page));
   const pdf = both.find((x) => x.src === "PDF" && x.phys);
   const out: string[] = [];
-  if (hangul) out.push(`${hangul.page}쪽(한글)`);
+  if (hangul) out.push(inHangul(hangul.page));
   else if (known(l.page)) out.push(`${l.page}쪽`);
-  if (pdf) out.push(`${pdf.phys}p(PDF)`);
+  if (pdf) out.push(inPdf(pdf.phys!));
   return out;
 }
 

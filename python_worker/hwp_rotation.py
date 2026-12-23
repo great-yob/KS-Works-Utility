@@ -28,9 +28,17 @@ BinData 하나를 회전된 그림과 회전 안 된 그림이 함께 쓰면(실
 사본을 가리키게 한다. 그림 채우기·글머리표 등 본문 그림 밖에서 쓰이는 그림도 같은 이유로
 사본을 만든다(판단이 애매하면 항상 사본 쪽 — 원본을 돌려 다른 곳이 망가지는 것보다 낫다).
 
+── 묶음(그룹) 안의 그림 ───────────────────────────────────────────────────
+묶음 안의 그림은 gso 상자가 없고 렌더링 행렬이 [배율, 회전] 쌍을 묶음 단계마다 하나씩 더
+갖는다: 이동 · [묶음] · … · [그림]. 점은 뒤에서부터(그림 배율 → 그림 회전 → 묶음 배율 …)
+거치고, 그림의 회전은 마지막 쌍에만 들어 있다(실측 2026-12: HWPX 478개·HWP 259개 문서).
+그래서 마지막 쌍만 '돌린 픽셀' 기준의 배율+이동으로 바꾸면(_straight_pair) 묶음과 같이 묶인
+다른 개체는 그대로 둔 채 화면 위치가 똑같다. x/y 오프셋·회전 중심도 그대로 둔다. cur는
+화면 크기가 아니라 '원래 크기 × 묶음 배율'이라(배율 1인 축은 0) 새 가로세로로 다시 곱한다.
+
 ── 건너뛰는 경우 ─────────────────────────────────────────────────────────
-90° 단위가 아닌 회전, 뒤집기, 묶음(그룹) 안의 그림, 그림 효과·안쪽 여백이 있는 그림, 레코드
-모양이 위와 다른 그림은 건드리지 않고 사유를 로그로 알린다. 해석이 조금이라도 어긋나면
+90° 단위가 아닌 회전, 뒤집기, 묶음 자체가 회전·뒤집힌 그림, 그림 효과·안쪽 여백이 있는 그림,
+레코드 모양이 위와 다른 그림은 건드리지 않고 사유를 로그로 알린다. 해석이 조금이라도 어긋나면
 아무것도 바꾸지 않는 쪽으로 떨어진다(빈 계획).
 """
 
@@ -69,6 +77,7 @@ PIC_EFFECT = 78
 PIC_ORIGINAL = 82
 PIC_MIN_SIZE = 90                   # 원본 크기(82~89)까지 있어야 고칠 수 있다
 
+MATRIX_TOLERANCE = 1e-4             # 배율 행렬의 비대각 성분을 0으로 볼 오차(대각 성분 대비)
 BOX_TOLERANCE = 0.01                # gso 상자와 돌린 cur의 허용 오차(비율)
 
 # 채우기 종류 비트(DocInfo BORDER_FILL과 그리기 개체의 채우기 정보가 같은 구조)
@@ -135,6 +144,52 @@ def _rotate_rect(rect, angle: int, frame_w: int, frame_h: int):
     if angle == 180:                     # (x, y) → (W - x, H - y)
         return frame_w - right, frame_h - bottom, frame_w - left, frame_h - top
     return top, frame_w - right, bottom, frame_w - left     # 270: (x, y) → (y, W - x)
+
+
+def _matmul(a, b) -> tuple:
+    """2×3 행렬 곱: b를 먼저, a를 나중에 적용."""
+    a1, a2, a3, a4, a5, a6 = a
+    b1, b2, b3, b4, b5, b6 = b
+    return (a1 * b1 + a2 * b4, a1 * b2 + a2 * b5, a1 * b3 + a2 * b6 + a3,
+            a4 * b1 + a5 * b4, a4 * b2 + a5 * b5, a4 * b3 + a5 * b6 + a6)
+
+
+def _is_upright(matrix) -> bool:
+    """회전·기울임·뒤집기 없이 배율과 이동만 있는 행렬인가."""
+    e1, e2, _e3, e4, e5, _e6 = matrix
+    return e1 > 0 and e5 > 0 and abs(e2) <= MATRIX_TOLERANCE * e1 and abs(e4) <= MATRIX_TOLERANCE * e5
+
+
+def _straight_pair(scale, rotation, angle: int, iw: int, ih: int):
+    """묶음 안 그림의 [배율, 회전] 쌍을 '돌린 픽셀' 기준의 배율 행렬 하나로. 안 맞으면 None.
+
+    iw·ih = 돌리기 전 init 크기. 돌린 그림의 점을 돌리기 전 점으로 되돌린 뒤(back) 원래 쌍을
+    거치게 하면 화면의 같은 자리에 놓인다. 행렬의 회전이 회전각과 같을 때만 배율+이동이 남는다."""
+    back = {90: (0, 1, 0, -1, 0, ih),            # (x', y') → (y', H - x')
+            180: (-1, 0, iw, 0, -1, ih),         # (x', y') → (W - x', H - y')
+            270: (0, -1, iw, 1, 0, 0)}[angle]    # (x', y') → (W - y', x')
+    matrix = _matmul(_matmul(rotation, scale), back)
+    if not _is_upright(scale) or not _is_upright(matrix):
+        return None
+    return matrix[0], 0.0, matrix[2], 0.0, matrix[4], matrix[5]
+
+
+def _group_reason(matrices, angle: int, iw: int, ih: int):
+    """묶음 안 그림을 바로 세울 수 없는 사유(None = 가능). matrices = [이동, 배율, 회전, …]."""
+    if len(matrices) < 5 or len(matrices) % 2 == 0:
+        return "렌더링 정보 형식이 다름"
+    if not all(_is_upright(m) for m in matrices[:-2]):
+        return "묶음 자체가 회전되거나 뒤집힌 그림"
+    if _straight_pair(matrices[-2], matrices[-1], angle, iw, ih) is None:
+        return "렌더링 정보 형식이 다름"
+    return None
+
+
+def _group_cur(iw: int, ih: int, cw: int, ch: int, angle: int) -> tuple:
+    """묶음 안 그림의 새 cur(= init × 묶음 배율, 0은 0 그대로)."""
+    if angle == 180:
+        return cw, ch
+    return round(ih * cw / iw), round(iw * ch / ih)
 
 
 def rotate_jpg(data: bytes, angle: int) -> bytes:
@@ -238,16 +293,19 @@ def _check_picture(shape: bytes, pic: bytes, box):
     angle = rot % 360
     if angle == 0:
         return 0, None
-    if not top_level:
-        return angle, "묶음 개체 안의 그림"
     if angle % 90:
         return angle, "90° 단위가 아닌 회전"
     if prop & FLIP_MASK:
         return angle, "뒤집기가 함께 적용된 그림"
-    if n != 1 or len(shape) < base + SHAPE_SIZE + MATRIX_SIZE * 3:
+    if (n != 1 if top_level else n < 2) or len(shape) < base + SHAPE_SIZE + MATRIX_SIZE * (1 + 2 * n):
         return angle, "렌더링 정보 형식이 다름"
-    if min(iw, ih, cw, ch) <= 0 or len(pic) < PIC_MIN_SIZE:
+    if min(iw, ih) <= 0 or min(cw, ch) < (1 if top_level else 0) or len(pic) < PIC_MIN_SIZE:
         return angle, "그림 정보 형식이 다름"
+    if not top_level:
+        reason = _group_reason([struct.unpack_from("<6d", shape, base + SHAPE_SIZE + MATRIX_SIZE * i)
+                                for i in range(1 + 2 * n)], angle, iw, ih)
+        if reason:
+            return angle, reason
     if struct.unpack_from("<I", pic, PIC_EFFECT)[0] != 0:
         return angle, "그림 효과(그림자·네온 등)가 있는 그림"
     if any(struct.unpack_from("<4H", pic, PIC_MARGIN)):
@@ -258,7 +316,7 @@ def _check_picture(shape: bytes, pic: bytes, box):
     ow, oh = struct.unpack_from("<2i", pic, PIC_ORIGINAL)
     if not (0 <= left < right <= ow and 0 <= top < bottom <= oh):
         return angle, "자르기 정보 형식이 다름"
-    if box:
+    if box and top_level:
         # 돌린 그림(cur)이 화면 상자(gso)를 정확히 채워야 상자를 그대로 둔 채 바로 세울 수 있다.
         want_w, want_h = (ch, cw) if angle in (90, 270) else (cw, ch)
         box_w, box_h = box
@@ -443,21 +501,35 @@ def add_bin_copies(docinfo: bytes, plan: RotationPlan, ext: str = "jpg",
     return bytes(out)
 
 
-def _rewrite_picture(buf: bytearray, shape_off: int, pic_off: int, angle: int):
+def _rewrite_picture(buf: bytearray, shape_start: int, pic_off: int, angle: int):
     """그림 1장의 Tag76/Tag85를 '바로 세운' 값으로 제자리에서 고칩니다(길이 불변)."""
-    (_xo, _yo, grp, ver, iw, ih, cw, ch,
-     prop, _rot, _cx, _cy, n) = struct.unpack_from(SHAPE_FMT, buf, shape_off)
+    grouped = buf[shape_start:shape_start + 4] != buf[shape_start + 4:shape_start + 8]
+    shape_off = shape_start + (4 if grouped else 8)
+    (xo, yo, grp, ver, iw, ih, cw, ch,
+     prop, _rot, cx, cy, n) = struct.unpack_from(SHAPE_FMT, buf, shape_off)
     ow, oh = struct.unpack_from("<2i", buf, pic_off + PIC_ORIGINAL)
     crop = _rotate_rect(struct.unpack_from("<4i", buf, pic_off + PIC_CROP), angle, ow, oh)
-    if angle in (90, 270):
-        iw, ih, cw, ch, ow, oh = ih, iw, ch, cw, oh, ow
-
-    struct.pack_into(SHAPE_FMT, buf, shape_off, 0, 0, grp, ver, iw, ih, cw, ch,
-                     prop & ~ROTATED_FLAG, 0, cw // 2, ch // 2, n)
     matrices = shape_off + SHAPE_SIZE
-    struct.pack_into("<6d", buf, matrices, *IDENTITY)                                   # 이동
-    struct.pack_into("<6d", buf, matrices + MATRIX_SIZE, cw / iw, 0.0, 0.0, 0.0, ch / ih, 0.0)  # 배율
-    struct.pack_into("<6d", buf, matrices + MATRIX_SIZE * 2, *IDENTITY)                 # 회전
+    pair = matrices + MATRIX_SIZE * (2 * n - 1)                 # 그림 자신의 [배율, 회전] = 마지막 쌍
+    if grouped:
+        scale = _straight_pair(struct.unpack_from("<6d", buf, pair),
+                               struct.unpack_from("<6d", buf, pair + MATRIX_SIZE), angle, iw, ih)
+        if scale is None:
+            raise ValueError("묶음 안 그림의 행렬이 계획과 다릅니다")
+        cw, ch = _group_cur(iw, ih, cw, ch, angle)
+        if angle in (90, 270):
+            iw, ih, ow, oh = ih, iw, oh, ow
+    else:
+        if angle in (90, 270):
+            iw, ih, cw, ch, ow, oh = ih, iw, ch, cw, oh, ow
+        scale = (cw / iw, 0.0, 0.0, 0.0, ch / ih, 0.0)
+        xo, yo, cx, cy = 0, 0, cw // 2, ch // 2
+        struct.pack_into("<6d", buf, matrices, *IDENTITY)                               # 이동
+
+    struct.pack_into(SHAPE_FMT, buf, shape_off, xo, yo, grp, ver, iw, ih, cw, ch,
+                     prop & ~ROTATED_FLAG, 0, cx, cy, n)
+    struct.pack_into("<6d", buf, pair, *scale)                                          # 배율
+    struct.pack_into("<6d", buf, pair + MATRIX_SIZE, *IDENTITY)                         # 회전
 
     struct.pack_into("<8i", buf, pic_off + PIC_CORNERS, 0, 0, iw, 0, iw, ih, 0, ih)
     struct.pack_into("<4i", buf, pic_off + PIC_CROP, *crop)
@@ -485,7 +557,7 @@ def patch_section(data: bytes, targets: dict, bin_items: dict = None) -> bytes:
             item = struct.unpack_from("<H", buf, start + PIC_BIN_ID)[0]
             if (bin_items.get(item) if bin_items is not None else item) != key:
                 raise ValueError("그림 순서가 계획과 다릅니다")
-            _rewrite_picture(buf, shapes[level - 1] + 8, start, angle)
+            _rewrite_picture(buf, shapes[level - 1], start, angle)
             if new_id:
                 struct.pack_into("<H", buf, start + PIC_BIN_ID, new_id)
             done += 1
@@ -501,7 +573,7 @@ def patch_section(data: bytes, targets: dict, bin_items: dict = None) -> bytes:
 # 같은 모델이 XML로 들어 있다(같은 문서를 한글이 HWPX로 저장해 실측): <hp:offset>=x/y 오프셋,
 # <hp:orgSz>=init, <hp:curSz>=cur, <hp:rotationInfo angle>, <hp:renderingInfo>의 세 행렬,
 # <hp:imgRect>=꼭짓점, <hp:imgClip>=자르기, <hp:imgDim>=원본 크기(OLE offset 82),
-# <hp:sz>=화면 상자, groupLevel>0 = 묶음 안.
+# <hp:sz>=화면 상자, groupLevel>0 = 묶음 안(<hp:sz> 없음, 행렬 쌍이 묶음 단계마다 하나씩 더).
 #
 # 판본마다 자르기 표기가 다르다(실측 2026-10, `D:\작업방` HWPX 577장 + 이 PC 한글의 저장본):
 #   * 형식 5.1 이상(한글 2018~): 속성 이름대로 left=L right=R top=T bottom=B.
@@ -536,7 +608,8 @@ def _int(value: str) -> int:
 
 
 def _fmt(value: float) -> str:
-    return f"{value:.6f}".rstrip("0").rstrip(".")
+    text = f"{value:.6f}".rstrip("0").rstrip(".")
+    return "0" if text == "-0" else text
 
 
 def _set_attrs(block: str, name: str, **attrs) -> str:
@@ -562,6 +635,22 @@ def hwpx_clip_order(version_xml: str) -> tuple:
     if m and (int(m.group(1)), int(m.group(2))) < (5, 1):
         return CLIP_POSITIONAL
     return CLIP_LABELLED
+
+
+HWPX_MATRIX_RE = re.compile(r"<hc:(trans|sca|rot)Matrix\b([^>]*?)/>")
+
+
+def _hwpx_matrices(rendering: str):
+    """renderingInfo 안의 [이동, 배율, 회전, 배율, 회전, …]. 순서가 이와 다르면 None."""
+    found = HWPX_MATRIX_RE.findall(rendering)
+    kinds = [kind for kind, _attrs in found]
+    if kinds != ["trans"] + ["sca", "rot"] * (len(kinds) // 2):
+        return None
+    out = []
+    for _kind, attrs in found:
+        values = dict(re.findall(r'(e[1-6])="([^"]*)"', attrs))
+        out.append(tuple(float(values[f"e{i}"]) for i in range(1, 7)))
+    return out
 
 
 def _hwpx_clip(block: str, order: tuple):
@@ -610,8 +699,7 @@ def _check_hwpx_pic(block: str, natural_of, order: tuple):
     if angle == 0:
         return 0, None, None
     pic = re.match(r"<hp:pic\b[^>]*>", block).group(0)
-    if re.search(r'\bgroupLevel="0"', pic) is None:
-        return angle, "묶음 개체 안의 그림", None
+    grouped = re.search(r'\bgroupLevel="0"', pic) is None
     if angle % 90:
         return angle, "90° 단위가 아닌 회전", None
     flip = _tag(block, "hp:flip")
@@ -622,19 +710,28 @@ def _check_hwpx_pic(block: str, natural_of, order: tuple):
     try:
         if any(int(v) for v in _tag(block, "hp:inMargin").values()):
             return angle, "안쪽 여백이 있는 그림", None
-        org, cur, size = _tag(block, "hp:orgSz"), _tag(block, "hp:curSz"), _tag(block, "hp:sz")
+        org, cur = _tag(block, "hp:orgSz"), _tag(block, "hp:curSz")
         iw, ih = int(org["width"]), int(org["height"])
         cw, ch = int(cur["width"]), int(cur["height"])
-        box = int(size["width"]), int(size["height"])
+        size = {} if grouped else _tag(block, "hp:sz")          # 묶음 안의 그림에는 없다
+        box = None if grouped else (int(size["width"]), int(size["height"]))
         clip = _hwpx_clip(block, order)
         dim = _hwpx_dim(block)
         _tag(block, "hp:offset")["x"]
     except (KeyError, ValueError):
         return angle, "그림 정보 형식이 다름", None
-    if min(iw, ih, cw, ch) <= 0:
+    if min(iw, ih) <= 0 or min(cw, ch) < (0 if grouped else 1):
         return angle, "그림 정보 형식이 다름", None
     rendering = re.search(r"<hp:renderingInfo>(.*?)</hp:renderingInfo>", block, re.S)
-    if (rendering is None or rendering.group(1).count("<hc:scaMatrix") != 1
+    if grouped:
+        try:
+            matrices = _hwpx_matrices(rendering.group(1)) if rendering else None
+        except (KeyError, ValueError):
+            matrices = None
+        reason = _group_reason(matrices or [], angle, iw, ih)
+        if reason:
+            return angle, reason, None
+    elif (rendering is None or rendering.group(1).count("<hc:scaMatrix") != 1
             or rendering.group(1).count("<hc:rotMatrix") != 1):
         return angle, "렌더링 정보 형식이 다름", None
     corners = re.search(r"<hp:imgRect>(.*?)</hp:imgRect>", block, re.S)
@@ -642,10 +739,11 @@ def _check_hwpx_pic(block: str, natural_of, order: tuple):
               re.findall(r'<hc:pt\d x="(-?\d+)" y="(-?\d+)"/>', corners.group(1))] if corners else []
     if points != [(0, 0), (iw, 0), (iw, ih), (0, ih)]:
         return angle, "그림 꼭짓점 형식이 다름", None
-    want_w, want_h = (ch, cw) if angle in (90, 270) else (cw, ch)
-    if (abs(box[0] - want_w) > max(2, box[0] * BOX_TOLERANCE)
-            or abs(box[1] - want_h) > max(2, box[1] * BOX_TOLERANCE)):
-        return angle, "개체 크기 정보가 맞지 않음", None
+    if box:
+        want_w, want_h = (ch, cw) if angle in (90, 270) else (cw, ch)
+        if (abs(box[0] - want_w) > max(2, box[0] * BOX_TOLERANCE)
+                or abs(box[1] - want_h) > max(2, box[1] * BOX_TOLERANCE)):
+            return angle, "개체 크기 정보가 맞지 않음", None
     frame = _hwpx_frame(clip, (iw, ih), dim, None if dim else natural_of())
     if frame is None:
         return angle, "자르기 기준을 확인할 수 없는 그림", None
@@ -765,20 +863,38 @@ def _rewrite_hwpx_pic(block: str, angle: int, new_ref, frame, order: tuple) -> s
     fw, fh = frame
     clip = [max(0, v) for v in _rotate_rect(_hwpx_clip(block, order), angle, fw, fh)]
     dim = _hwpx_dim(block)
-    if angle in (90, 270):
-        iw, ih, cw, ch = ih, iw, ch, cw
-        if dim:
-            block = _set_attrs(block, "hp:imgDim", dimwidth=dim[1], dimheight=dim[0])
+    rendering = re.search(r"<hp:renderingInfo>(.*?)</hp:renderingInfo>", block, re.S).group(1)
+    grouped = rendering.count("<hc:scaMatrix") > 1
+    if grouped:
+        # 묶음의 이동·배율은 그대로 두고 그림 자신의 [배율, 회전](마지막 쌍)만 바꾼다.
+        matrices = _hwpx_matrices(rendering)
+        scale = _straight_pair(matrices[-2], matrices[-1], angle, iw, ih)
+        if scale is None:
+            raise ValueError("묶음 안 그림의 행렬이 계획과 다릅니다")
+        kept = rendering[:rendering.rindex("<hc:scaMatrix")]
+        cw, ch = _group_cur(iw, ih, cw, ch, angle)
+        if angle in (90, 270):
+            iw, ih = ih, iw
+    else:
+        if angle in (90, 270):
+            iw, ih, cw, ch = ih, iw, ch, cw
+        scale = (cw / iw, 0, 0, 0, ch / ih, 0)
+        kept = '<hc:transMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/>'
+        block = _set_attrs(block, "hp:offset", x="0", y="0")
+    if dim and angle in (90, 270):
+        block = _set_attrs(block, "hp:imgDim", dimwidth=dim[1], dimheight=dim[0])
 
-    block = _set_attrs(block, "hp:offset", x="0", y="0")
     block = _set_attrs(block, "hp:orgSz", width=iw, height=ih)
     block = _set_attrs(block, "hp:curSz", width=cw, height=ch)
-    block = re.sub(r"<hp:rotationInfo\b[^>]*?/>", '<hp:rotationInfo angle="0"/>', block, count=1)
+    if grouped:                                     # 회전 중심(묶음 안 상자의 가운데)은 그대로
+        block = _set_attrs(block, "hp:rotationInfo", angle="0")
+    else:
+        block = re.sub(r"<hp:rotationInfo\b[^>]*?/>", '<hp:rotationInfo angle="0"/>', block, count=1)
     block = re.sub(
         r"<hp:renderingInfo>.*?</hp:renderingInfo>",
-        '<hp:renderingInfo>'
-        '<hc:transMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/>'
-        f'<hc:scaMatrix e1="{_fmt(cw / iw)}" e2="0" e3="0" e4="0" e5="{_fmt(ch / ih)}" e6="0"/>'
+        f'<hp:renderingInfo>{kept}'
+        f'<hc:scaMatrix e1="{_fmt(scale[0])}" e2="0" e3="{_fmt(scale[2])}" '
+        f'e4="0" e5="{_fmt(scale[4])}" e6="{_fmt(scale[5])}"/>'
         '<hc:rotMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/>'
         '</hp:renderingInfo>', block, count=1, flags=re.S)
     block = re.sub(

@@ -22,6 +22,7 @@ import { Lane, Lanes, StepChecks } from "../components/RunProgress";
 import LogView, { log, CHIP_BASE, type LogEntry } from "../components/LogView";
 import { useReportBusy } from "../widget/useWidget";
 import { readNdjson } from "../api";
+import { inHangul, span, workerPages } from "../pageLabel";
 
 /* ─────────────── 타입 ─────────────── */
 
@@ -43,7 +44,7 @@ type MergeFile = ScanFile & {
   id: string;
   checked: boolean;
   pages?: number; // 한글로 열어 센 원본 쪽 수
-  range?: [number, number]; // 합본에서 차지한 쪽
+  range?: { chip: string; chipTitle: string }; // 합본에서 차지한 쪽
   mismatch?: boolean; // 합본에서의 쪽 수가 원본과 다름
   outcome?: "ok" | "fail" | "skip" | "hang";
   note?: string;
@@ -113,8 +114,6 @@ const STATUS_BADGE: Record<Exclude<ScanFile["status"], "ok">, string> = {
   empty: "빈 파일",
   unreadable: "읽기 불가",
 };
-
-const pageChip = (start: number, end: number) => (start === end ? `${start}p` : `${start}–${end}p`);
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -336,10 +335,10 @@ export default function HwpMerger() {
           } else if (!data.noImages) {
             addLogs(log("정리 실패", `${name}: ${data.message} → 원본으로 합침`, "warn"));
           }
-          for (const issue of (data.issues as string[]) || []) {
-            const m = /^(\d+)p (.*)$/.exec(issue);
+          // 쪽은 합본이 아니라 원본 문서의 쪽이다
+          for (const issue of (data.issues as { text: string }[]) || []) {
             addLogs(
-              log("그림 확인", `${name} · ${m ? m[2] : issue}`, "fail", m ? { chip: `${m[1]}p`, chipTitle: "원본 문서의 쪽" } : {})
+              log("그림 확인", `${name} · ${issue.text}`, "fail", workerPages(issue) ?? {})
             );
           }
           break;
@@ -358,20 +357,23 @@ export default function HwpMerger() {
           break;
         case "file":
           if (data.ok) {
+            // start/end = 합본의 몇 번째 쪽, startNumber/endNumber = 거기 찍히는 쪽번호(못 읽었으면 없음)
+            const nth = `${span(data.start, data.end)}번째 쪽`;
+            const chip = {
+              chip: data.startNumber === undefined ? nth : inHangul(span(data.startNumber, data.endNumber)),
+              chipTitle: `합본의 ${nth}`,
+            };
             patch(data.index, {
               outcome: "ok",
-              range: [data.start, data.end],
+              range: chip,
               mismatch: data.mismatch,
               pages: data.expected,
             });
-            const chip = pageChip(data.start, data.end);
             const extra = cleaned[data.index] ? ` · 정리 ${cleaned[data.index]}` : "";
             addLogs(
               data.mismatch
-                ? log("쪽 수 다름", `${name}: 원본 ${data.expected}쪽 → 합본 ${data.pages}쪽, 확인 필요`, "fail", {
-                    chip,
-                  })
-                : log("합침", `${name} · ${data.pages}쪽${extra}`, "success", { chip })
+                ? log("쪽 수 다름", `${name}: 원본 ${data.expected}쪽 → 합본 ${data.pages}쪽, 확인 필요`, "fail", chip)
+                : log("합침", `${name} · ${data.pages}쪽${extra}`, "success", chip)
             );
           } else {
             patch(data.index, { outcome: "fail", note: data.message });
@@ -687,9 +689,9 @@ export default function HwpMerger() {
                             className={`${CHIP_BASE} ${
                               f.mismatch ? "bg-red-500/30 ring-red-400/40" : "bg-mod-400/20 ring-mod-400/30"
                             }`}
-                            title={f.mismatch ? `원본 ${f.pages}쪽과 다름` : "합본에서의 쪽"}
+                            title={`${f.range.chipTitle}${f.mismatch ? ` — 원본 ${f.pages}쪽과 다름` : ""}`}
                           >
-                            {pageChip(f.range[0], f.range[1])}
+                            {f.range.chip}
                           </span>
                         )}
                         {!f.range && f.pages !== undefined && (
