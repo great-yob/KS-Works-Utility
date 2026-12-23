@@ -45,6 +45,9 @@ One colour per module, chosen in **one place**: `accent` in `src/modules/registr
 - **`OpenFolderButton`**: pale green with a thin border — the owner does not count it as an important button. 목차 검토 has none (it writes no file).
 - 표지 제작's `생성 / 복사 완료` keeps KS-AutoCover's mint outline: it says the cover is on the clipboard.
 
+## Attach areas (2026-12-23, v1.6.1)
+Every drop zone shows the file it takes, drawn like the sidebar icons: `FileIcon` (`AppIcons.tsx`) `kind` = `hwp` (삽입그림 정리 · 한글 합본 · 표지 제작 · PDF 변환), `pdf` (PDF 압축), `pic` (이미지 변환), both documents in 목차 검토. 48 px above the text (표지 제작 44 px beside it); the attached file's row in 표지 제작 and PDF 압축 uses the same icon. The small cloud in the panel title stays in the module colour.
+
 ## Toggle
 60×32 track, 26 px thumb, sun → moon morph rotating 180° over 0.8 s (InOutQuart), exactly the Proof Reader geometry. Like the original, the theme switches at the click and the animation runs in the *new* palette (track = palette border → accent, hover border_strong → accent_hover; thumb white → `#2A2F38`; icon text_sub → text). Dark values are Proof Reader DARK ÷1.25. `.theme-switching` (0.45 s colour transition on everything while switching) excludes `.theme-toggle`, which repaints itself every frame.
 

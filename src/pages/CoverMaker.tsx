@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, DragEvent } from "react";
-import { Sliders, Terminal, UploadCloud, FileText, X, Hash } from "lucide-react";
+import { Sliders, Terminal, UploadCloud, X, Hash } from "lucide-react";
 import { OpenFolderButton, StartButton } from "../components/ActionButtons";
+import { FileIcon } from "../components/AppIcons";
 import ResetButton from "../components/ResetButton";
 import LogView, { log, type LogEntry } from "../components/LogView";
 import Dropdown from "../components/Dropdown";
@@ -601,7 +602,7 @@ export default function CoverMaker() {
 
             {attached ? (
               <div className="flex-1 min-h-0 flex items-center gap-3 px-3.5 rounded-xl border border-line-strong bg-shade/20">
-                <FileText className="w-7 h-7 shrink-0 text-mod-400" />
+                <FileIcon kind="hwp" className="w-10 h-10 shrink-0" />
                 <div className="min-w-0 flex-1">
                   <div className="text-base font-semibold text-ink truncate" title={attached}>
                     {baseName(attached)}
@@ -639,7 +640,7 @@ export default function CoverMaker() {
                   dragActive ? "border-mod-400 bg-mod-500/10" : "border-line-strong hover:border-ink/20 hover:bg-ink/[0.03]"
                 }`}
               >
-                <UploadCloud className="w-8 h-8 shrink-0 text-mod-400" />
+                <FileIcon kind="hwp" className="w-11 h-11 shrink-0" />
                 <div className="min-w-0">
                   <p className="text-ink text-sm font-medium">HWP/HWPX 첨부</p>
                   <p className="text-slate-500 text-[13px] mt-0.5 truncate">표지로 쓸 원고파일을 첨부하세요</p>

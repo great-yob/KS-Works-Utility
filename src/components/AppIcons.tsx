@@ -136,11 +136,11 @@ function Svg({ children, ...props }: IconProps & { children: ReactNode }) {
   );
 }
 
-/** 첨부 자리의 파일 아이콘 — 사이드바와 같은 한글 / PDF 문서 한 장(목차 검토의 첨부 영역). */
-export function FileIcon({ kind, ...props }: IconProps & { kind: "hwp" | "pdf" }) {
+/** 첨부 영역의 파일 아이콘 — 그 모듈이 받는 파일: 사이드바와 같은 한글 / PDF 문서 한 장, 또는 그림 한 장. */
+export function FileIcon({ kind, ...props }: IconProps & { kind: "hwp" | "pdf" | "pic" }) {
   return (
     <Svg {...props}>
-      <Doc x={3.2} y={1} k={1.1} kind={kind} />
+      {kind === "pic" ? <Pic x={2} y={2.6} k={1.25} /> : <Doc x={3.2} y={1} k={1.1} kind={kind} />}
     </Svg>
   );
 }

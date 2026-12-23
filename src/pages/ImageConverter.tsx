@@ -1,6 +1,7 @@
 import React, { useState, useRef, DragEvent, useEffect } from "react";
 import { UploadCloud, Settings, Sliders, Terminal, AlertCircle, CheckCircle } from "lucide-react";
 import { OpenFolderButton, StartButton } from "../components/ActionButtons";
+import { FileIcon } from "../components/AppIcons";
 import ResetButton from "../components/ResetButton";
 import LogView, { log, type LogEntry } from "../components/LogView";
 import { useReportBusy } from "../widget/useWidget";
@@ -301,7 +302,7 @@ export default function ImageConverter() {
                   webkitdirectory="true"
                   className="hidden"
                 />
-                <UploadCloud className="w-7 h-7 text-mod-400 mb-1.5" />
+                <FileIcon kind="pic" className="w-12 h-12 mb-1.5" />
                 <p className="text-ink text-sm font-medium">폴더/파일 첨부</p>
                 <p className="text-slate-500 text-[13px] mt-0.5">PNG · GIF · TIFF · SVG · WMF · WEBP 등</p>
               </div>

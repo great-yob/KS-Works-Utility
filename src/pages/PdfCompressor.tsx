@@ -1,7 +1,8 @@
 import React, { useState, useRef, DragEvent } from "react";
-import { FileText, Sliders, Terminal, AlertCircle, FileUp, CheckCircle } from "lucide-react";
+import { FileText, Sliders, Terminal, AlertCircle, CheckCircle } from "lucide-react";
 import { ActiveFileState, TargetOption } from "../types";
 import { OpenFolderButton, StartButton } from "../components/ActionButtons";
+import { FileIcon } from "../components/AppIcons";
 import ResetButton from "../components/ResetButton";
 import LogView, { fromText, type LogTone } from "../components/LogView";
 import { useReportBusy } from "../widget/useWidget";
@@ -243,13 +244,13 @@ export default function PdfCompressor() {
                   }`}
               >
                 <input id="file-input" type="file" ref={fileInputRef} onChange={handleFileChange} accept=".pdf,application/pdf" className="hidden" />
-                <FileUp className="w-7 h-7 text-mod-400 mb-1.5" />
+                <FileIcon kind="pdf" className="w-12 h-12 mb-1.5" />
                 <p className="text-ink text-sm font-medium">PDF 파일 첨부</p>
               </div>
             ) : (
               <div className="flex-1 flex flex-col gap-2 min-h-0 justify-center">
                 <div className="flex items-center gap-2 bg-fill rounded-xl p-2.5 min-w-0">
-                  <FileText className="w-7 h-7 text-mod-400 shrink-0" />
+                  <FileIcon kind="pdf" className="w-9 h-9 shrink-0" />
                   <div className="min-w-0 text-left">
                     <p className="text-ink text-sm font-semibold truncate">{fileState.name}</p>
                     <p className="text-slate-400 text-[13px]">{formatSize(fileState.size)}</p>

@@ -15,6 +15,7 @@ import {
   Check,
 } from "lucide-react";
 import { CancelButton, OpenFolderButton, StartButton } from "../components/ActionButtons";
+import { FileIcon } from "../components/AppIcons";
 import ResetButton from "../components/ResetButton";
 import { Lane, Lanes, StepChecks } from "../components/RunProgress";
 import LogView, { log, CHIP_BASE, type LogEntry } from "../components/LogView";
@@ -634,7 +635,7 @@ export default function HwpMerger() {
                 dragActive ? "border-mod-400 bg-mod-500/10" : "border-line-strong hover:border-ink/20 hover:bg-ink/[0.03]"
               }`}
             >
-              <UploadCloud className="w-7 h-7 text-mod-400 mb-1.5" />
+              <FileIcon kind="hwp" className="w-12 h-12 mb-1.5" />
               <p className="text-ink text-sm font-medium">
                 {status === "scanning" ? "문서를 검사하는 중…" : "HWP/HWPX 파일 또는 폴더 첨부"}
               </p>
