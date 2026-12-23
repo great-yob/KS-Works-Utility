@@ -40,16 +40,8 @@ export function fromText(line: string, toneOf: (tag: string) => LogTone = () => 
   return m ? log(m[1], m[2], toneOf(m[1])) : log("", line);
 }
 
-export type Accent = "teal" | "emerald" | "indigo" | "blue" | "amber" | "rose";
-
-const SUCCESS: Record<Accent, { tag: string; chip: string }> = {
-  teal: { tag: "text-teal-300", chip: "bg-teal-400/20 ring-teal-400/30" },
-  emerald: { tag: "text-emerald-300", chip: "bg-emerald-400/20 ring-emerald-400/30" },
-  indigo: { tag: "text-indigo-300", chip: "bg-indigo-400/20 ring-indigo-400/30" },
-  blue: { tag: "text-blue-300", chip: "bg-blue-400/20 ring-blue-400/30" },
-  amber: { tag: "text-amber-300", chip: "bg-amber-400/20 ring-amber-400/30" },
-  rose: { tag: "text-rose-300", chip: "bg-rose-400/20 ring-rose-400/30" },
-};
+// 성공 줄은 모듈 색(mod) — 로그 창이 놓인 페이지의 data-accent를 따른다
+const SUCCESS = { row: "text-slate-200", tag: "text-mod-300", chip: "bg-mod-400/20 ring-mod-400/30" };
 
 const STYLES: Record<Exclude<LogTone, "success">, { row: string; tag: string; chip: string }> = {
   info: { row: "text-slate-200", tag: "text-slate-400", chip: "bg-fill-strong ring-ink/15" },
@@ -68,8 +60,7 @@ const STYLES: Record<Exclude<LogTone, "success">, { row: string; tag: string; ch
   },
 };
 
-const style = (tone: LogTone, accent: Accent) =>
-  tone === "success" ? { row: "text-slate-200", ...SUCCESS[accent] } : STYLES[tone];
+const style = (tone: LogTone) => (tone === "success" ? SUCCESS : STYLES[tone]);
 
 export const CHIP_BASE =
   "shrink-0 inline-block px-2 rounded-full ring-1 text-xs leading-[20px] tabular-nums text-ink whitespace-nowrap";
@@ -78,11 +69,9 @@ const isProblem = (e: LogEntry) => e.tone === "fail" || e.tone === "warn";
 
 export default function LogView({
   entries,
-  accent,
   placeholder = "로그가 여기에 표시됩니다…",
 }: {
   entries: LogEntry[];
-  accent: Accent;
   placeholder?: string;
 }) {
   const [problemsOnly, setProblemsOnly] = useState(false);
@@ -190,8 +179,8 @@ export default function LogView({
       >
         {visible.length ? (
           visible.map((l, i) => {
-            const s = style(l.tone, accent);
-            const chipStyle = l.chipTone ? style(l.chipTone, accent).chip : s.chip;
+            const s = style(l.tone);
+            const chipStyle = l.chipTone ? style(l.chipTone).chip : s.chip;
             return (
               <div key={i} className={`flex items-baseline gap-2 ${s.row} ${isProblem(l) ? "pl-2 -ml-1" : ""}`}>
                 {l.tone === "fail" && <AlertCircle className="w-4 h-4 shrink-0 self-center text-red-400" />}

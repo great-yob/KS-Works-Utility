@@ -9,6 +9,7 @@ export const MODULE_IDS = [
   "hwp-merger",
   "cover-maker",
   "hwp-pdf",
+  "toc-check",
   "pdf-compressor",
   "image-converter",
 ] as const;

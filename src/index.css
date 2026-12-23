@@ -37,11 +37,40 @@
   --color-ink: #ffffff;
   --color-shade: #000000;
 
+  /* 시작 버튼(components/ActionButtons) — 화면에서 가장 눈에 띄는 한 색, 모듈 색과 겹치지 않게.
+     다크 = 라임(아이콘의 실행 색, ÷1.25), 라이트 = 검정 바탕 + 라임 글자(라임 바탕은 흰 화면에 묻힌다) */
+  --color-go: #9ebc2f;
+  --color-go-hover: #aacb33;
+  --color-on-go: #13170a;
+
   /* 표지 제작 — KS-AutoCover 색(다크는 ÷1.25) */
-  --color-cover-lime: #9ebc2f;
-  --color-cover-lime-hover: #aacb33;
   --color-cover-mint: #38b2ad;
 }
+
+/*
+ * 모듈 색(mod-*) — 화면에는 색 이름 대신 text-mod-400 · bg-mod-500/20 처럼 쓴다. 실제 색은 가장 가까운
+ * data-accent가 정하고(페이지·사이드바·독이 붙인다), 모듈마다 무슨 색인지는 src/modules/registry.tsx의 accent 한 곳.
+ * 라이트의 진한 단계는 아래 [data-theme="light"]의 매핑을 그대로 따라온다.
+ * 성공(emerald) · 진행·주의(amber) · 오류(red)는 모듈 색이 아니다 — 그 이름 그대로 쓴다.
+ */
+@theme inline {
+  --color-mod-200: var(--mod-200);
+  --color-mod-300: var(--mod-300);
+  --color-mod-400: var(--mod-400);
+  --color-mod-500: var(--mod-500);
+  --color-mod-600: var(--mod-600);
+  --color-mod-label: var(--mod-label, var(--mod-400)); /* 켜진 메뉴의 글자 */
+}
+[data-accent="emerald"] { --mod-200: var(--color-emerald-200); --mod-300: var(--color-emerald-300); --mod-400: var(--color-emerald-400); --mod-500: var(--color-emerald-500); --mod-600: var(--color-emerald-600); }
+[data-accent="blue"] { --mod-200: var(--color-blue-200); --mod-300: var(--color-blue-300); --mod-400: var(--color-blue-400); --mod-500: var(--color-blue-500); --mod-600: var(--color-blue-600); }
+[data-accent="yellow"] { --mod-200: var(--color-yellow-200); --mod-300: var(--color-yellow-300); --mod-400: var(--color-yellow-400); --mod-500: var(--color-yellow-500); --mod-600: var(--color-yellow-600); }
+[data-accent="rose"] { --mod-200: var(--color-rose-200); --mod-300: var(--color-rose-300); --mod-400: var(--color-rose-400); --mod-500: var(--color-rose-500); --mod-600: var(--color-rose-600); }
+[data-accent="cyan"] { --mod-200: var(--color-cyan-200); --mod-300: var(--color-cyan-300); --mod-400: var(--color-cyan-400); --mod-500: var(--color-cyan-500); --mod-600: var(--color-cyan-600); }
+[data-accent="orange"] { --mod-200: var(--color-orange-200); --mod-300: var(--color-orange-300); --mod-400: var(--color-orange-400); --mod-500: var(--color-orange-500); --mod-600: var(--color-orange-600); }
+[data-accent="purple"] { --mod-200: var(--color-purple-200); --mod-300: var(--color-purple-300); --mod-400: var(--color-purple-400); --mod-500: var(--color-purple-500); --mod-600: var(--color-purple-600); }
+/* 다크의 빨강만 따로: 팔레트의 rose-400은 brightness-125를 거치면 분홍(#FF7C9E)으로 떠서 탁해 보인다 → 화면에서 #FF5969.
+   이 빨강은 글자로 쓰면 어두워 안 읽힌다(대비 4.7) → 글자(300 · label)는 밝게(11.6), 아이콘 · 테두리 · 체크만 400 */
+[data-theme="dark"] [data-accent="rose"] { --mod-300: oklch(84% 0.095 18); --mod-label: var(--mod-300); --mod-400: oklch(67% 0.22 22); --mod-500: oklch(61% 0.24 23); }
 
 /* 표지 그림(CoverBoard SVG)의 종이·재단선·책등·종이 테두리 — 클래스가 아니라 fill로 쓰여 @theme 밖에 둔다 */
 :root {
@@ -70,8 +99,10 @@
   --color-ink: #1a1d23;
   --color-shade: #d5dbe3;
 
-  --color-cover-lime: #c5eb3b;
-  --color-cover-lime-hover: #b5d932;
+  --color-go: #1a1d23;
+  --color-go-hover: #333a46;
+  --color-on-go: #c5eb3b;
+
   --color-cover-mint: #2fa8a2;
   --cover-sheet: #f4f5f7;
   --cover-trim: #2a2f38;
@@ -103,7 +134,7 @@
   --color-yellow-100: oklch(47.6% 0.114 61.907);
   --color-yellow-200: oklch(47.6% 0.114 61.907);
   --color-yellow-300: oklch(55.4% 0.135 66.442);
-  --color-yellow-400: oklch(68.1% 0.162 75.834);
+  --color-yellow-400: oklch(63% 0.15 73); /* 팔레트의 600은 흰 바탕 대비 2.9 — 다른 모듈 색(3.6~)에 맞춰 조금 진하게 */
   --color-lime-100: oklch(45.3% 0.124 130.933);
   --color-lime-200: oklch(45.3% 0.124 130.933);
   --color-lime-300: oklch(53.2% 0.157 131.589);
@@ -136,6 +167,18 @@
   --color-violet-200: oklch(43.2% 0.232 292.759);
   --color-violet-300: oklch(49.1% 0.27 292.581);
   --color-violet-400: oklch(54.1% 0.281 293.009);
+  --color-orange-100: oklch(47% 0.157 37.304);
+  --color-orange-200: oklch(47% 0.157 37.304);
+  --color-orange-300: oklch(55.3% 0.195 38.402);
+  --color-orange-400: oklch(64.6% 0.222 41.116);
+  --color-cyan-100: oklch(45% 0.085 224.283);
+  --color-cyan-200: oklch(45% 0.085 224.283);
+  --color-cyan-300: oklch(52% 0.105 223.128);
+  --color-cyan-400: oklch(60.9% 0.126 221.723);
+  --color-purple-100: oklch(43.8% 0.218 303.724);
+  --color-purple-200: oklch(43.8% 0.218 303.724);
+  --color-purple-300: oklch(49.6% 0.265 301.924);
+  --color-purple-400: oklch(55.8% 0.288 302.321);
 
   --scroll-track: rgba(0, 0, 0, 0.04);
   --scroll-thumb: rgba(0, 0, 0, 0.18);

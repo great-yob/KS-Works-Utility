@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import { BrowserRouter, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { X, Minus, Dock, Settings } from "lucide-react";
 import { modules } from "./modules/registry";
-import type { AccentColor } from "./modules/types";
 import { useUpdate, UpdateModal, UpdatePill } from "./components/UpdateNotice";
 import ThemeToggle from "./components/ThemeToggle";
 import { useTheme } from "./theme";
@@ -35,7 +34,7 @@ function KeepAliveRoutes() {
       {modules
         .filter((m) => shown.includes(m.id))
         .map((m) => (
-          <div key={m.id} className={m.id === activeId ? "flex-1 min-h-0 flex flex-col" : "hidden"}>
+          <div key={m.id} data-accent={m.accent} className={m.id === activeId ? "flex-1 min-h-0 flex flex-col" : "hidden"}>
             <ModuleIdContext.Provider value={m.id}>
               <m.Component />
             </ModuleIdContext.Provider>
@@ -61,16 +60,9 @@ const minimizeApp = async () => {
   }
 };
 
-// Active-state classes per accent. Full literal strings so Tailwind keeps them.
-const ACCENT_ACTIVE: Record<AccentColor, string> = {
-  blue: "bg-blue-500/10 text-blue-400 font-bold border border-blue-500/20 shadow-[0_0_15px_rgba(59,130,246,0.15)]",
-  indigo: "bg-indigo-500/10 text-indigo-400 font-bold border border-indigo-500/20 shadow-[0_0_15px_rgba(99,102,241,0.15)]",
-  emerald: "bg-emerald-500/10 text-emerald-400 font-bold border border-emerald-500/20 shadow-[0_0_15px_rgba(16,185,129,0.15)]",
-  teal: "bg-teal-500/10 text-teal-400 font-bold border border-teal-500/20 shadow-[0_0_15px_rgba(45,212,191,0.18)]",
-  amber: "bg-amber-500/10 text-amber-400 font-bold border border-amber-500/20 shadow-[0_0_15px_rgba(245,158,11,0.15)]",
-  rose: "bg-rose-500/10 text-rose-400 font-bold border border-rose-500/20 shadow-[0_0_15px_rgba(244,63,94,0.15)]",
-};
-
+// 켜진 메뉴 — 색은 링크의 data-accent(모듈 색)에서 온다. src/index.css의 mod-*
+const ACTIVE =
+  "bg-mod-500/10 text-mod-label font-bold border border-mod-500/20 shadow-[0_0_15px_color-mix(in_srgb,var(--mod-500)_15%,transparent)]";
 const INACTIVE = "text-slate-400 hover:text-slate-200 hover:bg-ink/[0.04]";
 
 export default function App() {
@@ -152,11 +144,12 @@ function Shell() {
               return (
                 <NavLink
                   key={mod.id}
+                  data-accent={mod.accent}
                   to={mod.path}
                   end={mod.path === "/"}
                   className={({ isActive }) =>
                     `flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all duration-300 text-base ${
-                      isActive ? ACCENT_ACTIVE[mod.accent] : INACTIVE
+                      isActive ? ACTIVE : INACTIVE
                     }`
                   }
                 >

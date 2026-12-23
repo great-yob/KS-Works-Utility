@@ -5,6 +5,7 @@ import {
   ImageConvertIcon,
   PdfCompressIcon,
   PdfConvertIcon,
+  TocCheckIcon,
 } from "../components/AppIcons";
 import PdfCompressor from "../pages/PdfCompressor";
 import ImageConverter from "../pages/ImageConverter";
@@ -12,6 +13,7 @@ import HwpImageConverter from "../pages/HwpImageConverter";
 import HwpMerger from "../pages/HwpMerger";
 import CoverMaker from "../pages/CoverMaker";
 import HwpToPdf from "../pages/HwpToPdf";
+import TocCheck from "../pages/TocCheck";
 import type { UtilityModule } from "./types";
 
 /**
@@ -31,7 +33,7 @@ export const modules: UtilityModule[] = [
     path: "/",
     label: "삽입그림 정리",
     icon: HwpImageIcon,
-    accent: "teal",
+    accent: "emerald",
     Component: HwpImageConverter,
   },
   {
@@ -39,7 +41,7 @@ export const modules: UtilityModule[] = [
     path: "/merge",
     label: "한글 합본",
     icon: HwpMergeIcon,
-    accent: "emerald",
+    accent: "blue",
     Component: HwpMerger,
   },
   {
@@ -47,7 +49,7 @@ export const modules: UtilityModule[] = [
     path: "/cover",
     label: "표지 제작",
     icon: CoverIcon,
-    accent: "amber",
+    accent: "yellow",
     Component: CoverMaker,
   },
   {
@@ -59,11 +61,19 @@ export const modules: UtilityModule[] = [
     Component: HwpToPdf,
   },
   {
+    id: "toc-check",
+    path: "/toc-check",
+    label: "목차 검토",
+    icon: TocCheckIcon,
+    accent: "cyan",
+    Component: TocCheck,
+  },
+  {
     id: "pdf-compressor",
     path: "/pdf",
     label: "PDF 압축",
     icon: PdfCompressIcon,
-    accent: "blue",
+    accent: "orange",
     Component: PdfCompressor,
   },
   {
@@ -71,7 +81,7 @@ export const modules: UtilityModule[] = [
     path: "/image",
     label: "이미지 변환",
     icon: ImageConvertIcon,
-    accent: "indigo",
+    accent: "purple",
     Component: ImageConverter,
   },
 ];

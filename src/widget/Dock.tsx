@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { AppWindow, Download, GripVertical, Power, RefreshCw, Settings, Settings2 } from "lucide-react";
 import { modules } from "../modules/registry";
-import type { AccentColor } from "../modules/types";
 import { useUpdate } from "../components/UpdateNotice";
 import ThemeToggle from "../components/ThemeToggle";
 import { DOCK } from "./shared";
@@ -16,15 +15,8 @@ import { useDockBusy, useWidgetConfig, useWidgetState, widgetApi } from "./useWi
  *  - ⚙ = 메뉴(설정 · 앱으로 전환 · [업데이트] · 종료).
  */
 
-// 열린 패널의 아이콘 바탕 — Tailwind가 지우지 않게 문자열 그대로
-const ACTIVE_TINT: Record<AccentColor, string> = {
-  teal: "bg-teal-500/15 ring-1 ring-teal-500/30",
-  emerald: "bg-emerald-500/15 ring-1 ring-emerald-500/30",
-  amber: "bg-amber-500/15 ring-1 ring-amber-500/30",
-  rose: "bg-rose-500/15 ring-1 ring-rose-500/30",
-  blue: "bg-blue-500/15 ring-1 ring-blue-500/30",
-  indigo: "bg-indigo-500/15 ring-1 ring-indigo-500/30",
-};
+// 열린 패널의 아이콘 바탕 — 단추의 data-accent(모듈 색)를 따른다
+const ACTIVE_TINT = "bg-mod-500/15 ring-1 ring-mod-500/30";
 
 /** 커서 거리 → 배율(가운데 magnify, range 밖 1) */
 const scaleAt = (d: number) =>
@@ -286,9 +278,10 @@ export default function DockApp() {
                     onMouseLeave={() => setHover((h) => (h === i ? null : h))}
                   >
                     <button
+                      data-accent={m.accent}
                       onClick={() => widgetApi()?.open(m.id)}
                       className={`w-full h-full rounded-[22%] flex items-center justify-center transition-colors ${
-                        active ? ACTIVE_TINT[m.accent] : "hover:bg-ink/[0.06]"
+                        active ? ACTIVE_TINT : "hover:bg-ink/[0.06]"
                       }`}
                       aria-label={m.label}
                     >

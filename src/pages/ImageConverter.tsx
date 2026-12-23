@@ -1,9 +1,10 @@
 import React, { useState, useRef, DragEvent, useEffect } from "react";
-import { UploadCloud, Settings, Sliders, Terminal, AlertCircle, CheckCircle, FolderOpen } from "lucide-react";
+import { UploadCloud, Settings, Sliders, Terminal, AlertCircle, CheckCircle } from "lucide-react";
+import { OpenFolderButton, StartButton } from "../components/ActionButtons";
 import ResetButton from "../components/ResetButton";
 import LogView, { log, type LogEntry } from "../components/LogView";
 import { useReportBusy } from "../widget/useWidget";
-import { openFolder, readNdjson } from "../api";
+import { readNdjson } from "../api";
 
 type ScannedFile = { path: string; name: string; ext: string; size: number };
 
@@ -207,7 +208,7 @@ export default function ImageConverter() {
       {/* ===== 옵션 ===== */}
       <section className="bg-well border border-line rounded-2xl p-4 flex flex-col min-h-0">
         <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-3 flex items-center gap-2 shrink-0">
-          <Sliders className="w-[18px] h-[18px] text-indigo-400" /> 옵션
+          <Sliders className="w-[18px] h-[18px] text-mod-400" /> 옵션
           <ResetButton onClick={resetOptions} disabled={busy} title="옵션 초기화" />
           </h3>
 
@@ -221,7 +222,7 @@ export default function ImageConverter() {
                   onClick={() => setDpi(option.id)}
                   disabled={busy}
                   className={`px-3 py-2 rounded-lg border transition-all flex items-center justify-between gap-2 no-drag disabled:opacity-50 ${dpi === option.id
-                      ? "bg-indigo-500/20 border-indigo-400/30 text-indigo-400 font-semibold shadow-md shadow-indigo-500/15"
+                      ? "bg-mod-500/20 border-mod-400/30 text-mod-400 font-semibold shadow-md shadow-mod-500/15"
                       : "bg-fill border-transparent hover:bg-fill-strong text-slate-300 font-medium"
                     }`}
                 >
@@ -235,7 +236,7 @@ export default function ImageConverter() {
               <button
                 onClick={() => setUppercase(!uppercase)}
                 disabled={busy}
-                className={`w-12 h-6 rounded-full p-1 transition-colors no-drag shrink-0 ${uppercase ? "bg-indigo-500" : "bg-slate-700 light:bg-line-strong"}`}
+                className={`w-12 h-6 rounded-full p-1 transition-colors no-drag shrink-0 ${uppercase ? "bg-mod-500" : "bg-slate-700 light:bg-line-strong"}`}
               >
                 <div className={`w-4 h-4 bg-white rounded-full shadow-md transition-transform ${uppercase ? "translate-x-6" : "translate-x-0"}`} />
               </button>
@@ -246,19 +247,19 @@ export default function ImageConverter() {
           {/* 포함시킬 파일 옵션 */}
           <div>
             <p className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2">
-              <Settings className="w-4 h-4 text-indigo-400" /> 포함시킬 파일
+              <Settings className="w-4 h-4 text-mod-400" /> 포함시킬 파일
             </p>
             <div className="flex flex-col gap-2">
               <label className="flex items-center gap-2 text-slate-300 text-base cursor-pointer no-drag">
-                <input type="checkbox" checked={options.jpg} onChange={e => setOptions({ ...options, jpg: e.target.checked })} className="accent-indigo-500" />
+                <input type="checkbox" checked={options.jpg} onChange={e => setOptions({ ...options, jpg: e.target.checked })} className="accent-mod-500" />
                 jpg/jpeg 포함
               </label>
               <label className="flex items-center gap-2 text-slate-300 text-base cursor-pointer no-drag">
-                <input type="checkbox" checked={options.bmp} onChange={e => setOptions({ ...options, bmp: e.target.checked })} className="accent-indigo-500" />
+                <input type="checkbox" checked={options.bmp} onChange={e => setOptions({ ...options, bmp: e.target.checked })} className="accent-mod-500" />
                 bmp 포함
               </label>
               <label className="flex items-center gap-2 text-slate-300 text-base cursor-pointer no-drag">
-                <input type="checkbox" checked={options.emf} onChange={e => setOptions({ ...options, emf: e.target.checked })} className="accent-indigo-500" />
+                <input type="checkbox" checked={options.emf} onChange={e => setOptions({ ...options, emf: e.target.checked })} className="accent-mod-500" />
                 emf 포함
               </label>
             </div>
@@ -273,7 +274,7 @@ export default function ImageConverter() {
         {/* ----- 파일 / 폴더 ----- */}
         <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
           <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-            <UploadCloud className="w-[18px] h-[18px] text-indigo-400" /> 파일 / 폴더
+            <UploadCloud className="w-[18px] h-[18px] text-mod-400" /> 파일 / 폴더
             <ResetButton onClick={resetFiles} disabled={busy} title="파일 초기화" />
           </h3>
 
@@ -286,7 +287,7 @@ export default function ImageConverter() {
                 onDrop={handleDrop}
                 onClick={() => fileInputRef.current?.click()}
                 className={`flex-1 min-h-[70px] border-2 border-dashed rounded-2xl flex flex-col items-center justify-center text-center px-3 transition-all cursor-pointer no-drag ${dragActive
-                    ? "border-indigo-400 bg-indigo-500/10"
+                    ? "border-mod-400 bg-mod-500/10"
                     : "border-line-strong hover:border-ink/20 hover:bg-ink/[0.03]"
                   }`}
               >
@@ -300,7 +301,7 @@ export default function ImageConverter() {
                   webkitdirectory="true"
                   className="hidden"
                 />
-                <UploadCloud className="w-7 h-7 text-indigo-400 mb-1.5" />
+                <UploadCloud className="w-7 h-7 text-mod-400 mb-1.5" />
                 <p className="text-ink text-sm font-medium">폴더/파일 첨부</p>
                 <p className="text-slate-500 text-[13px] mt-0.5">PNG · GIF · TIFF · SVG · WMF · WEBP 등</p>
               </div>
@@ -317,12 +318,11 @@ export default function ImageConverter() {
                   </div>
                 </div>
                 {fileState.status === "selected" && (
-                  <button
+                  <StartButton
                     onClick={triggerConversion}
-                    className="w-full bg-amber-500 hover:bg-amber-400 text-slate-900 font-bold py-2.5 rounded-xl shadow-lg shadow-amber-900/30 transition-all active:scale-95 no-drag"
                   >
                     변환 시작
-                  </button>
+                  </StartButton>
                 )}
                 {fileState.status === "converting" && (
                   <p className="text-amber-400 text-sm text-center animate-pulse">변환 진행 중…</p>
@@ -341,7 +341,7 @@ export default function ImageConverter() {
         {/* ----- 진행 및 결과 ----- */}
         <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
           <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-            <Terminal className="w-[18px] h-[18px] text-indigo-400" /> 진행 및 결과
+            <Terminal className="w-[18px] h-[18px] text-mod-400" /> 진행 및 결과
             <ResetButton onClick={resetResult} disabled={busy} title="결과 초기화" />
           </h3>
 
@@ -387,17 +387,12 @@ export default function ImageConverter() {
           </div>
 
           {/* log window */}
-          <LogView entries={fileState.logs || []} accent="indigo" />
+          <LogView entries={fileState.logs || []} />
 
           {/* actions */}
           <div className="flex gap-2 mt-3 shrink-0">
             {fileState.status === "success" && fileState.outputDir && (
-              <button
-                onClick={() => openFolder(fileState.outputDir)}
-                className="flex-1 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors no-drag"
-              >
-                <FolderOpen className="w-[18px] h-[18px]" /> 폴더 열기
-              </button>
+              <OpenFolderButton path={fileState.outputDir} />
             )}
           </div>
         </section>

@@ -1,7 +1,10 @@
 import type { ComponentType } from "react";
 
-/** Accent colors supported by the sidebar. Add new ones to ACCENT_ACTIVE in App.tsx. */
-export type AccentColor = "blue" | "indigo" | "emerald" | "teal" | "amber" | "rose";
+/**
+ * Module colours — one per module, each clearly apart from the others (docs/modules/theme.md "Module colours").
+ * Each name has a [data-accent="…"] block in src/index.css; add a block there before adding a name here.
+ */
+export type AccentColor = "emerald" | "blue" | "yellow" | "rose" | "cyan" | "orange" | "purple";
 
 /**
  * A single utility in the portal. One module === one sidebar entry + one route.
@@ -16,7 +19,7 @@ export interface UtilityModule {
   label: string;
   /** Sidebar icon (src/components/AppIcons.tsx — colour SVGs in the KS-Office mini-app style). */
   icon: ComponentType<{ className?: string }>;
-  /** Accent color for the active nav state. */
+  /** Module colour: sidebar, dock, page (every `mod-*` class) and log. */
   accent: AccentColor;
   /** The page component rendered at `path`. */
   Component: ComponentType;

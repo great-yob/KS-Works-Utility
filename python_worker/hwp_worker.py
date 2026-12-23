@@ -2147,6 +2147,16 @@ def main():
             code = 1
         sys.stdout.flush()
         os._exit(code)
+    # 목차 검토(toc_check): 명령 + 작업 JSON. 한글 쪽 확인은 toc_pages가 자기 스레드에서 COM을 연다.
+    if len(sys.argv) >= 3 and sys.argv[1] == "--toc-check":
+        try:
+            from toc_check import main as toc_main
+            code = toc_main(sys.argv[1], sys.argv[2])
+        except Exception as e:
+            _print_json({"event": "error", "error": f"워커 오류: {type(e).__name__}: {e}"})
+            code = 1
+        sys.stdout.flush()
+        os._exit(code)
 
     try:
         try:

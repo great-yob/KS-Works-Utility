@@ -19,6 +19,32 @@ Added 2026-12-14 (after v1.4.5). Owner decisions: **dark stays exactly as before
 - Tailwind v4 emits a theme variable only when a utility uses it — colours used as raw SVG `fill`/`stroke` (CoverBoard sheet/trim/spine/edge) live as plain `--cover-*` variables in `:root`, not in `@theme`.
 - Glow blobs behind the app are hidden in light (`light:hidden`), as in Proof Reader.
 
+## Module colours (2026-12-23, owner asked for a review of all seven)
+One colour per module, chosen in **one place**: `accent` in `src/modules/registry.tsx`. Pages write `text-mod-400` / `bg-mod-500/20` / `accent-mod-500` (shades 200–600), never a colour name; the real colour comes from the nearest `data-accent` attribute, which `KeepAliveRoutes`, the sidebar link and the dock button set. `src/index.css` maps each name to its Tailwind palette (`@theme inline` + `[data-accent="…"]`), so the light remap follows by itself, and `LogView` needs no colour prop. A `mod-*` class outside a `data-accent` element has no colour.
+
+| Module | Colour | Why |
+|---|---|---|
+| 삽입그림 정리 | emerald | the green of its picture icon |
+| 한글 합본 | blue | 한글 document blue |
+| 표지 제작 | yellow | the book's spine |
+| PDF 변환 | rose | PDF red (unchanged) |
+| 목차 검토 | cyan | owner's pick; its icon is a **white** sheet (paper is white, owner 2026-12-23) with cyan TOC lines, a dark-cyan title and fold/outline (`C.toc`) — grey lines were tried and fade at 30 px |
+| PDF 압축 | orange | PDF family, pressing |
+| 이미지 변환 | purple | a picture of many colours |
+
+- **Why it changed**: teal–emerald and blue–indigo looked alike. Closest pair, OKLab distance × 100 (dark shade 400 / light 600): **6.0 / 5.6 before → 13.9 / 11.8 now**. Tried and dropped: amber for 표지 next to orange (7.6 in light), lime for PDF 압축 (close to 삽입그림 정리 and to the success green), red for PDF 변환 (9.2 from orange, and it is the error colour), fuchsia for 이미지 변환 (leans to the PDF rose).
+- **Not module colours, keep their names**: success and 폴더 열기 (pale) = emerald, running and warnings = amber, errors = red, 후처리 lane in PDF 변환 = sky. 한글 합본's `합본 완료` is emerald on a blue page on purpose.
+- Light `yellow-400` is `oklch(63% 0.15 73)`, not the palette's 600: that has 2.9:1 on white, the other module colours 3.6 or more.
+- **Dark rose has its own values** (owner: the PDF 변환 colour looked muddy in dark): the page's `brightness-125` lifts Tailwind's rose-400 to a pink `#FF7C9E`; `oklch(67% 0.22 22)` shows as `#FF5969`, a clear red like the PDF icon — for icons, borders, checks and the ring only. As text it was hard to read (4.7:1 on a selected card; the other modules 6.5–9), so text uses `mod-300` = `oklch(84% 0.095 18)` (11.6:1), in the sidebar through `mod-label` (= `mod-400` for every other module). Judge a dark colour by what is **on the screen after the filter**, not by its palette name. Light is untouched.
+- A new module: pick a hue well away from these seven, add its `[data-accent]` line and (if missing) its light 100–400 remap in `index.css`, then the name in `src/modules/types.ts`.
+
+## The three buttons (2026-12-23, owner: the same in every module)
+`src/components/ActionButtons.tsx`; never write one of these by hand in a page.
+- **`StartButton`** (시작 · 다시 · 표지 생성): the most visible thing on the page. Colours `go` / `go-hover` / `on-go` in `index.css`: **dark = lime with black text, light = black with lime text**. Lime is the icons' action colour and no module's colour. Compared on real pages in both themes: the old amber (blends with 표지 yellow, PDF 압축 orange, the running bars and warnings), lime in both (sinks into the white page), white/black (loses the colour).
+- **`CancelButton`**: red, in the 진행 및 결과 title row left of 초기화, only while running. 한글 합본 had a small grey one beside the bar. 표지 제작, PDF 압축 and 이미지 변환 have no cancel (short jobs, no cancel route in the server).
+- **`OpenFolderButton`**: pale green with a thin border — the owner does not count it as an important button. 목차 검토 has none (it writes no file).
+- 표지 제작's `생성 / 복사 완료` keeps KS-AutoCover's mint outline: it says the cover is on the clipboard.
+
 ## Toggle
 60×32 track, 26 px thumb, sun → moon morph rotating 180° over 0.8 s (InOutQuart), exactly the Proof Reader geometry. Like the original, the theme switches at the click and the animation runs in the *new* palette (track = palette border → accent, hover border_strong → accent_hover; thumb white → `#2A2F38`; icon text_sub → text). Dark values are Proof Reader DARK ÷1.25. `.theme-switching` (0.45 s colour transition on everything while switching) excludes `.theme-toggle`, which repaints itself every frame.
 

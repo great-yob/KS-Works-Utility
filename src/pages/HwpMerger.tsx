@@ -4,8 +4,6 @@ import {
   Sliders,
   Terminal,
   AlertCircle,
-  CheckCircle,
-  FolderOpen,
   GripVertical,
   ChevronUp,
   ChevronDown,
@@ -16,10 +14,12 @@ import {
   Sparkles,
   Check,
 } from "lucide-react";
+import { CancelButton, OpenFolderButton, StartButton } from "../components/ActionButtons";
 import ResetButton from "../components/ResetButton";
+import { Lane, Lanes, StepChecks } from "../components/RunProgress";
 import LogView, { log, CHIP_BASE, type LogEntry } from "../components/LogView";
 import { useReportBusy } from "../widget/useWidget";
-import { openFolder, readNdjson } from "../api";
+import { readNdjson } from "../api";
 
 /* ─────────────── 타입 ─────────────── */
 
@@ -73,7 +73,7 @@ const DEFAULT_OPTIONS: Options = { mode: "plain", oddStart: false, clean: "", fo
 const cardClass = (on: boolean) =>
   `rounded-xl border transition-all ${
     on
-      ? "bg-emerald-500/20 border-emerald-400/30 text-emerald-400 font-semibold shadow-md shadow-emerald-500/15"
+      ? "bg-mod-500/20 border-mod-400/30 text-mod-400 font-semibold shadow-md shadow-mod-500/15"
       : "bg-fill border-transparent hover:bg-fill-strong text-slate-300 font-medium"
   }`;
 
@@ -91,6 +91,25 @@ const STEP_LABEL: Record<string, string> = {
   insert: "끼워 넣기",
   save: "저장",
 };
+
+/** 막대 아래 단계 체크 상자. 그림 정리는 정리를 켰을 때만. */
+type MergeStep = "clean" | "check" | "merge" | "save";
+const MERGE_STEPS: { id: MergeStep; dot: string }[] = [
+  { id: "clean", dot: "그림 정리" },
+  { id: "check", dot: "문서 확인" },
+  { id: "merge", dot: "합치기" },
+  { id: "save", dot: "저장" },
+];
+/** 워커(hwp_merge.py)의 step 이벤트 글 → 지금 단계. '문서 확인 n/N' · '합치기 n/N'은 그 문서가 끝난 뒤에
+ *  오므로 마지막 문서면 다음 단계다. 그림 정리는 문서를 시작할 때 온다. */
+function stepOf(label: string): MergeStep {
+  const m = /(\d+)\/(\d+)$/.exec(label);
+  const last = !!m && m[1] === m[2];
+  if (label.startsWith("그림 정리")) return "clean";
+  if (label.startsWith("합치기")) return last ? "save" : "merge";
+  if (label.startsWith("저장")) return "save";
+  return last ? "merge" : "check";
+}
 
 /** 문제 있는 문서의 짧은 표시. 자세한 이유는 마우스를 올리면 보인다. */
 const STATUS_BADGE: Record<Exclude<ScanFile["status"], "ok">, string> = {
@@ -463,6 +482,7 @@ export default function HwpMerger() {
   /* ── 렌더링 ── */
 
   const pct = progress.total ? Math.round((progress.done / progress.total) * 100) : 0;
+  const mergeSteps = MERGE_STEPS.filter((s) => s.id !== "clean" || options.clean);
   const orderOf = new Map(selected.map((f, i) => [f.id, i + 1]));
 
   return (
@@ -470,7 +490,7 @@ export default function HwpMerger() {
       {/* ===== 옵션 ===== */}
       <section className="bg-well border border-line rounded-2xl p-4 flex flex-col min-h-0">
         <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-3 flex items-center gap-2 shrink-0">
-          <Sliders className="w-[18px] h-[18px] text-emerald-400" /> 옵션
+          <Sliders className="w-[18px] h-[18px] text-mod-400" /> 옵션
           <ResetButton onClick={resetOptions} disabled={busy} title="옵션 초기화" />
           </h3>
 
@@ -495,7 +515,7 @@ export default function HwpMerger() {
             >
               <span
                 className={`relative w-9 h-5 shrink-0 rounded-full transition-colors ${
-                  options.oddStart ? "bg-emerald-400" : "bg-ink/15"
+                  options.oddStart ? "bg-mod-400" : "bg-ink/15"
                 } ${options.mode === "plain" ? "" : "opacity-50"}`}
               >
                 <span
@@ -520,7 +540,7 @@ export default function HwpMerger() {
           </button>
 
           <h3 className="mt-3 mb-1 text-slate-300 text-[15px] font-bold tracking-wide flex items-center gap-2">
-            <Sparkles className="w-[18px] h-[18px] text-emerald-400" /> 삽입그림 정리
+            <Sparkles className="w-[18px] h-[18px] text-mod-400" /> 삽입그림 정리
           </h3>
           {CLEAN_OPTIONS.map((opt) => {
             const on = options.clean === opt.id;
@@ -536,7 +556,7 @@ export default function HwpMerger() {
               >
                 <span
                   className={`w-5 h-5 shrink-0 rounded-md border-2 flex items-center justify-center ${
-                    on ? "bg-emerald-400 border-emerald-400" : "border-ink/25"
+                    on ? "bg-mod-400 border-mod-400" : "border-ink/25"
                   }`}
                 >
                   {on && <Check className="w-4 h-4 text-slate-900" strokeWidth={3} />}
@@ -550,7 +570,7 @@ export default function HwpMerger() {
           })}
 
           <h3 className="mt-3 mb-1 text-slate-300 text-[15px] font-bold tracking-wide flex items-center gap-2">
-            <Save className="w-[18px] h-[18px] text-emerald-400" /> 저장 형식
+            <Save className="w-[18px] h-[18px] text-mod-400" /> 저장 형식
           </h3>
           <div className="grid grid-cols-2 gap-2">
             {(["hwp", "hwpx"] as const).map((fmt) => (
@@ -560,7 +580,7 @@ export default function HwpMerger() {
                 disabled={busy}
                 className={`py-2 rounded-xl border text-base transition-all no-drag disabled:opacity-50 ${
                   options.format === fmt
-                    ? "bg-emerald-500/20 border-emerald-400/30 text-emerald-400 font-semibold"
+                    ? "bg-mod-500/20 border-mod-400/30 text-mod-400 font-semibold"
                     : "bg-fill border-transparent hover:bg-fill-strong text-slate-300"
                 }`}
               >
@@ -580,14 +600,14 @@ export default function HwpMerger() {
           onDragLeave={() => setDragActive(false)}
           onDrop={handleDrop}
           className={`bg-panel border rounded-2xl p-4 flex flex-col min-h-0 transition-colors ${
-            dragActive && files.length ? "border-emerald-400/60 bg-emerald-500/[0.06]" : "border-line"
+            dragActive && files.length ? "border-mod-400/60 bg-mod-500/[0.06]" : "border-line"
           }`}
         >
           <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-            <UploadCloud className="w-[18px] h-[18px] text-emerald-400" /> 합본할 파일
+            <UploadCloud className="w-[18px] h-[18px] text-mod-400" /> 합본할 파일
             {files.length > 0 && (
               <span className="ml-auto normal-case tracking-normal font-medium text-slate-400">
-                선택 <span className="text-emerald-400">{selected.length}</span> / {files.length}
+                선택 <span className="text-mod-400">{selected.length}</span> / {files.length}
               </span>
             )}
             <ResetButton
@@ -611,10 +631,10 @@ export default function HwpMerger() {
             <div
               onClick={() => !busy && fileInputRef.current?.click()}
               className={`flex-1 min-h-[70px] border-2 border-dashed rounded-2xl flex flex-col items-center justify-center text-center px-3 transition-all cursor-pointer no-drag ${
-                dragActive ? "border-emerald-400 bg-emerald-500/10" : "border-line-strong hover:border-ink/20 hover:bg-ink/[0.03]"
+                dragActive ? "border-mod-400 bg-mod-500/10" : "border-line-strong hover:border-ink/20 hover:bg-ink/[0.03]"
               }`}
             >
-              <UploadCloud className="w-7 h-7 text-emerald-400 mb-1.5" />
+              <UploadCloud className="w-7 h-7 text-mod-400 mb-1.5" />
               <p className="text-ink text-sm font-medium">
                 {status === "scanning" ? "문서를 검사하는 중…" : "HWP/HWPX 파일 또는 폴더 첨부"}
               </p>
@@ -692,7 +712,7 @@ export default function HwpMerger() {
                     >
                       {target && (
                         <span
-                          className={`absolute left-1 right-1 h-0.5 bg-emerald-400 rounded ${
+                          className={`absolute left-1 right-1 h-0.5 bg-mod-400 rounded ${
                             target.after ? "-bottom-px" : "-top-px"
                           }`}
                         />
@@ -703,7 +723,7 @@ export default function HwpMerger() {
                         checked={f.checked && ok}
                         disabled={!ok || busy}
                         onChange={() => toggle(f.id)}
-                        className="accent-emerald-500 shrink-0"
+                        className="accent-mod-500 shrink-0"
                       />
                       <span className="w-5 shrink-0 text-right tabular-nums text-[13px] text-slate-500">
                         {order ?? ""}
@@ -737,7 +757,7 @@ export default function HwpMerger() {
                         {f.range && (
                           <span
                             className={`${CHIP_BASE} ${
-                              f.mismatch ? "bg-red-500/30 ring-red-400/40" : "bg-emerald-400/20 ring-emerald-400/30"
+                              f.mismatch ? "bg-red-500/30 ring-red-400/40" : "bg-mod-400/20 ring-mod-400/30"
                             }`}
                             title={f.mismatch ? `원본 ${f.pages}쪽과 다름` : "합본에서의 쪽"}
                           >
@@ -782,14 +802,14 @@ export default function HwpMerger() {
                 })}
               </div>
 
-              <button
+              <StartButton
                 onClick={startMerge}
                 disabled={busy || selected.length === 0 || !hangul}
                 title={selected.length === 0 ? "합본할 파일을 체크하세요" : undefined}
-                className="shrink-0 mt-2 w-full bg-amber-500 hover:bg-amber-400 disabled:bg-fill-strong disabled:text-slate-500 disabled:shadow-none text-slate-900 font-bold py-2.5 rounded-xl shadow-lg shadow-amber-900/30 transition-all active:scale-95 no-drag"
+                className="mt-2"
               >
                 {selected.length === 0 ? "합본할 파일을 체크하세요" : status === "done" ? "다시 합본" : "합본 시작"}
-              </button>
+              </StartButton>
             </>
           )}
 
@@ -798,57 +818,48 @@ export default function HwpMerger() {
         {/* ----- 진행 및 결과 ----- */}
         <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
           <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-            <Terminal className="w-[18px] h-[18px] text-emerald-400" /> 진행 및 결과
-            <ResetButton onClick={resetResult} disabled={busy} title="결과 초기화" />
+            <Terminal className="w-[18px] h-[18px] text-mod-400" /> 진행 및 결과
+            {status === "merging" && (
+              <CancelButton onClick={cancelMerge} title="합본 취소 — 바로 멈춥니다">
+                합본 취소
+              </CancelButton>
+            )}
+            <ResetButton onClick={resetResult} disabled={busy} title="결과 초기화" className={status === "merging" ? "" : "ml-auto"} />
           </h3>
 
           <div className="shrink-0 mb-2 flex items-center justify-center min-h-[40px]">
-            {status === "merging" && (
-              <div className="w-full flex items-center gap-3">
-                <div className="flex-1">
-                  <div className="flex justify-between text-[13px] mb-1">
-                    <span className="text-amber-400 animate-pulse">{progress.label || "합치는 중…"}</span>
-                    <span className="text-slate-400 tabular-nums">{pct}%</span>
-                  </div>
-                  <div className="h-1.5 rounded-full bg-fill-strong overflow-hidden">
-                    <div className="h-full bg-amber-400 transition-all duration-300" style={{ width: `${pct}%` }} />
-                  </div>
-                </div>
-                <button
-                  onClick={cancelMerge}
-                  className="shrink-0 px-3 py-1.5 rounded-lg bg-fill hover:bg-red-500/20 text-slate-300 hover:text-red-300 text-sm no-drag"
-                >
-                  취소
-                </button>
-              </div>
-            )}
-            {status === "done" && summary && (
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                <span
-                  className={`flex items-center gap-1 font-bold text-base ${
-                    summary.failed || summary.mismatches ? "text-red-400" : "text-emerald-400"
-                  }`}
-                >
-                  {summary.failed || summary.mismatches ? (
-                    <AlertCircle className="w-5 h-5" />
-                  ) : (
-                    <CheckCircle className="w-5 h-5" />
-                  )}
-                  합본 완료
-                </span>
-                <span className="bg-emerald-500/10 text-emerald-300 px-2.5 py-1 rounded-lg text-sm font-semibold">
-                  {summary.merged}개 문서 · {summary.pages}쪽
-                </span>
-                {summary.failed > 0 && (
-                  <span className="bg-red-500/15 text-red-300 ring-1 ring-red-400/30 px-2.5 py-1 rounded-lg text-sm font-semibold">
-                    실패 {summary.failed}
-                  </span>
-                )}
-                {summary.mismatches > 0 && (
-                  <span className="bg-red-500/15 text-red-300 ring-1 ring-red-400/30 px-2.5 py-1 rounded-lg text-sm font-semibold">
-                    쪽 수 다름 {summary.mismatches}
-                  </span>
-                )}
+            {/* 진행 막대와 단계는 끝난 뒤에도 남고, 이름 자리에 결과를 적는다 */}
+            {(status === "merging" || (status === "done" && summary)) && (
+              <div className="w-full flex items-center gap-4">
+                <Lanes>
+                  <Lane
+                    color="bg-amber-400"
+                    pct={status === "done" ? 100 : pct}
+                    name={
+                      status === "done" && summary ? (
+                        <span className="font-semibold">
+                          <span className={summary.failed || summary.mismatches ? "text-red-400" : "text-emerald-400"}>합본 완료</span>
+                          {` · ${summary.merged}개 문서 · ${summary.pages}쪽`}
+                          {summary.failed > 0 && <span className="text-red-300">{` · 실패 ${summary.failed}`}</span>}
+                          {summary.mismatches > 0 && <span className="text-red-300">{` · 쪽 수 다름 ${summary.mismatches}`}</span>}
+                        </span>
+                      ) : (
+                        progress.label || "합치는 중…"
+                      )
+                    }
+                    right={`${status === "done" ? 100 : pct}%`}
+                    reserve="100%"
+                    below={
+                      <StepChecks
+                        steps={mergeSteps}
+                        at={status === "done" ? mergeSteps.length : mergeSteps.findIndex((s) => s.id === stepOf(progress.label))}
+                        activeText="text-mod-300"
+                        activeBorder="border-mod-400"
+                        doneBox="bg-mod-500 border-mod-500"
+                      />
+                    }
+                  />
+                </Lanes>
               </div>
             )}
             {status === "error" && (
@@ -867,16 +878,11 @@ export default function HwpMerger() {
             )}
           </div>
 
-          <LogView entries={logs} accent="emerald" />
+          <LogView entries={logs} />
 
           <div className="flex gap-2 mt-3 shrink-0">
             {status === "done" && output.dir && (
-              <button
-                onClick={() => openFolder(output.dir)}
-                className="flex-1 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors no-drag"
-              >
-                <FolderOpen className="w-[18px] h-[18px]" /> 폴더 열기
-              </button>
+              <OpenFolderButton path={output.dir} />
             )}
           </div>
         </section>

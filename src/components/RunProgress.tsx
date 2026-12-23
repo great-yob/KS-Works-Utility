@@ -1,8 +1,9 @@
 import React from "react";
+import { Check } from "lucide-react";
 
 /**
- * 진행 및 결과 패널 위쪽의 진행 표시(PDF 변환 · 삽입그림 정리 공용).
- * 왼쪽 원형(전체 %, 끝난 문서 / 문서 수) │ 오른쪽 막대 줄(Lanes > Lane) — 막대 오른쪽 n / N, 아래 단계 점.
+ * 진행 및 결과 패널 위쪽의 진행 표시(PDF 변환 · 삽입그림 정리 · 한글 합본 · 목차 검토 공용).
+ * 왼쪽 원형(전체 %, 끝난 문서 / 문서 수) │ 오른쪽 막대 줄(Lanes > Lane) — 막대 오른쪽 n / N, 아래 단계 체크 상자.
  * 작업이 끝나도 사라지지 않고 마지막 상태(100%)로 남는다 — 결과는 로그의 [완료] 줄로(사용자 의견 2026-12-16).
  */
 
@@ -74,7 +75,7 @@ export function Lanes({ children }: { children: React.ReactNode }) {
   return <div className="flex-1 min-w-0 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2">{children}</div>;
 }
 
-/** 진행 막대 한 줄(Lanes 안에): 위에 문서 이름, 막대 오른쪽(세로 가운데)에 n / N, 막대 아래 가운데에 단계 점.
+/** 진행 막대 한 줄(Lanes 안에): 위에 문서 이름, 막대 오른쪽(세로 가운데)에 n / N, 막대 아래 가운데에 단계 체크 상자.
  *  pct가 null이면 잴 수 없는 단계(흐르는 줄무늬), idle이면 흐리게. 줄 이름(인쇄/PDF)은 두지 않는다 —
  *  색과 문서 이름으로 구분(사용자 의견).
  *  reserve = 이 줄에 나올 가장 긴 숫자(예: "172 / 172쪽") — 보이지 않게 자리만 잡아, 숫자가 자랄 때마다
@@ -91,7 +92,7 @@ export function Lane({
   color: string;
   pct: number | null;
   idle?: boolean;
-  name: string;
+  name: React.ReactNode;
   right: React.ReactNode;
   reserve?: string;
   below?: React.ReactNode;
@@ -121,39 +122,40 @@ export function Lane({
   );
 }
 
-/** 막대 아래 단계 점 — 처음부터 다 보인다. at = 지금 단계(-1 = 아직, steps.length = 모두 끝).
- *  activeNote는 지금 단계 이름 옆에 붙는 짧은 글(필요할 때만). */
-export function StepDots({
+/** 막대 아래 단계 체크 상자(사용자 의견 2026-12-23, 전에는 점) — 처음부터 다 보이고, 끝난 단계는 ✓,
+ *  지금 단계는 테두리만 색. at = 지금 단계(-1 = 아직, steps.length = 모두 끝). */
+export function StepChecks({
   steps,
   at,
   activeText,
-  activeDot,
-  activeNote,
+  activeBorder,
+  doneBox,
   title,
 }: {
   steps: { id: string; dot: string }[];
   at: number;
-  activeText: string; // 예: "text-sky-300"
-  activeDot: string; // 예: "bg-sky-400"
-  activeNote?: string;
+  activeText: string; // 예: "text-mod-300"
+  activeBorder: string; // 예: "border-mod-400"
+  doneBox: string; // 예: "bg-mod-500 border-mod-500"
   title?: string;
 }) {
   return (
-    <span className="flex items-center gap-2.5" title={title}>
+    <span className="flex items-center gap-4" title={title}>
       {steps.map((s, i) => (
         <span
           key={s.id}
-          className={`flex items-center gap-1 ${
-            i === at ? `${activeText} font-semibold` : i < at ? "text-slate-400" : "text-slate-600"
+          className={`flex items-center gap-1.5 ${
+            i === at ? `${activeText} font-semibold` : i < at ? "text-slate-300" : "text-slate-500"
           }`}
         >
           <span
-            className={`w-1.5 h-1.5 rounded-full ${
-              i === at ? activeDot : i < at ? "bg-slate-400" : "border border-slate-600"
+            className={`w-4 h-4 rounded-[4px] border-[1.5px] flex items-center justify-center ${
+              i < at ? doneBox : i === at ? `${activeBorder} animate-pulse` : "border-slate-600"
             }`}
-          />
+          >
+            {i < at && <Check className="w-3 h-3 text-white" strokeWidth={3.5} />}
+          </span>
           {s.dot}
-          {i === at && activeNote ? <span className="tabular-nums font-medium">{activeNote}</span> : null}
         </span>
       ))}
     </span>

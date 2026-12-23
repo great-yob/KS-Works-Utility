@@ -1,10 +1,11 @@
 import React, { useState, useRef, DragEvent } from "react";
-import { UploadCloud, Sliders, Terminal, FolderOpen, Puzzle, Check, X, ArrowDownAZ, Plus, CircleStop } from "lucide-react";
+import { UploadCloud, Sliders, Terminal, Puzzle, Check, X, ArrowDownAZ, Plus } from "lucide-react";
+import { CancelButton, OpenFolderButton, StartButton } from "../components/ActionButtons";
 import ResetButton from "../components/ResetButton";
 import LogView, { log, CHIP_BASE, type LogEntry } from "../components/LogView";
-import { Lane, Lanes, RunRing, StepDots } from "../components/RunProgress";
+import { Lane, Lanes, RunRing, StepChecks } from "../components/RunProgress";
 import { useReportBusy } from "../widget/useWidget";
-import { openFolder, readNdjson } from "../api";
+import { readNdjson } from "../api";
 
 /* ─────────────── 타입 ─────────────── */
 
@@ -184,13 +185,13 @@ function ExtraToggle(props: {
       title={title}
       className={`w-full px-3 py-2.5 rounded-xl border transition-all flex items-center gap-2.5 text-left no-drag disabled:opacity-50 ${
         checked
-          ? "bg-teal-500/20 border-teal-400/30 text-teal-400 font-semibold shadow-md shadow-teal-500/15"
+          ? "bg-mod-500/20 border-mod-400/30 text-mod-400 font-semibold shadow-md shadow-mod-500/15"
           : "bg-fill border-transparent hover:bg-fill-strong text-slate-300 font-medium"
       }`}
     >
       <span
         className={`w-5 h-5 shrink-0 rounded-md border-2 flex items-center justify-center ${
-          checked ? "bg-teal-400 border-teal-400" : "border-ink/25"
+          checked ? "bg-mod-400 border-mod-400" : "border-ink/25"
         }`}
       >
         {checked && <Check className="w-4 h-4 text-slate-900" strokeWidth={3} />}
@@ -580,7 +581,7 @@ export default function HwpImageConverter() {
 
   /* ── 렌더링 ── */
 
-  // PDF 변환과 같은 모양: 원형(전체 %, 끝난 문서 / 문서 수) │ 막대(지금 문서의 그림 n / N장 + 단계 점).
+  // PDF 변환과 같은 모양: 원형(전체 %, 끝난 문서 / 문서 수) │ 막대(지금 문서의 그림 n / N장 + 단계 체크 상자).
   // 끝나도 그대로 남고(100%), 결과는 로그의 [완료] 줄로.
   const runFiles = runOrder.map((id) => files.find((f) => f.id === id)).filter(Boolean) as ImgFile[];
   const running = status === "converting";
@@ -622,7 +623,7 @@ export default function HwpImageConverter() {
       {/* ===== 옵션 ===== */}
       <section className="bg-well border border-line rounded-2xl p-4 flex flex-col min-h-0">
         <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-3 flex items-center gap-2 shrink-0">
-          <Sliders className="w-[18px] h-[18px] text-teal-400" /> 옵션
+          <Sliders className="w-[18px] h-[18px] text-mod-400" /> 옵션
           <ResetButton onClick={resetOptions} disabled={busy} title="옵션 초기화" />
         </h3>
 
@@ -635,7 +636,7 @@ export default function HwpImageConverter() {
                 disabled={busy}
                 className={`px-3 py-2.5 rounded-xl border transition-all text-left no-drag disabled:opacity-50 ${
                   optionId === opt.id
-                    ? "bg-teal-500/20 border-teal-400/30 text-teal-400 font-semibold shadow-md shadow-teal-500/15"
+                    ? "bg-mod-500/20 border-mod-400/30 text-mod-400 font-semibold shadow-md shadow-mod-500/15"
                     : "bg-fill border-transparent hover:bg-fill-strong text-slate-300 font-medium"
                 }`}
               >
@@ -646,7 +647,7 @@ export default function HwpImageConverter() {
           </div>
 
           <h3 className="mt-4 mb-2 text-slate-300 text-[15px] font-bold tracking-wide flex items-center gap-2">
-            <Puzzle className="w-[18px] h-[18px] text-teal-400" /> 추가 기능
+            <Puzzle className="w-[18px] h-[18px] text-mod-400" /> 추가 기능
           </h3>
           <div className="grid grid-cols-1 gap-2">
             <ExtraToggle
@@ -683,14 +684,14 @@ export default function HwpImageConverter() {
           onDragLeave={() => setDragActive(false)}
           onDrop={handleDrop}
           className={`bg-panel border rounded-2xl p-4 flex flex-col min-h-0 transition-colors ${
-            dragActive && files.length ? "border-teal-400/60 bg-teal-500/[0.06]" : "border-line"
+            dragActive && files.length ? "border-mod-400/60 bg-mod-500/[0.06]" : "border-line"
           }`}
         >
           <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-            <UploadCloud className="w-[18px] h-[18px] text-teal-400" /> HWP / HWPX 파일
+            <UploadCloud className="w-[18px] h-[18px] text-mod-400" /> HWP / HWPX 파일
             {files.length > 0 && (
               <span className="ml-auto normal-case tracking-normal font-medium text-slate-400">
-                선택 <span className="text-teal-300">{selected.length}</span> / {files.length}
+                선택 <span className="text-mod-300">{selected.length}</span> / {files.length}
               </span>
             )}
             <ResetButton
@@ -707,10 +708,10 @@ export default function HwpImageConverter() {
             <div
               onClick={() => !busy && fileInputRef.current?.click()}
               className={`flex-1 min-h-[70px] border-2 border-dashed rounded-2xl flex flex-col items-center justify-center text-center px-3 transition-all cursor-pointer no-drag ${
-                dragActive ? "border-teal-400 bg-teal-500/10" : "border-line-strong hover:border-ink/20 hover:bg-ink/[0.03]"
+                dragActive ? "border-mod-400 bg-mod-500/10" : "border-line-strong hover:border-ink/20 hover:bg-ink/[0.03]"
               }`}
             >
-              <UploadCloud className="w-7 h-7 text-teal-400 mb-1.5" />
+              <UploadCloud className="w-7 h-7 text-mod-400 mb-1.5" />
               <p className="text-ink text-sm font-medium">
                 {status === "scanning" ? "문서를 검사하는 중…" : "HWP/HWPX 파일 또는 폴더 첨부"}
               </p>
@@ -761,7 +762,7 @@ export default function HwpImageConverter() {
                         checked={f.checked && ok}
                         disabled={!ok || busy}
                         onChange={() => toggle(f.id)}
-                        className="accent-teal-500 shrink-0"
+                        className="accent-mod-500 shrink-0"
                       />
                       <span className="truncate">{f.name}</span>
                       {!ok && (
@@ -789,7 +790,7 @@ export default function HwpImageConverter() {
                           <span className="text-[13px] text-slate-500 tabular-nums">그림 {f.images}</span>
                         )}
                         {f.outcome === "ok" && (
-                          <span className={`${CHIP_BASE} bg-teal-400/20 ring-teal-400/30`} title={f.out}>
+                          <span className={`${CHIP_BASE} bg-mod-400/20 ring-mod-400/30`} title={f.out}>
                             변환
                           </span>
                         )}
@@ -808,14 +809,14 @@ export default function HwpImageConverter() {
                 })}
               </div>
 
-              <button
+              <StartButton
                 onClick={startConvert}
                 disabled={busy || selected.length === 0}
                 title={selected.length === 0 ? "변환할 파일을 체크하세요" : undefined}
-                className="shrink-0 mt-2 w-full bg-amber-500 hover:bg-amber-400 disabled:bg-fill-strong disabled:text-slate-500 disabled:shadow-none text-slate-900 font-bold py-2.5 rounded-xl shadow-lg shadow-amber-900/30 transition-all active:scale-95 no-drag"
+                className="mt-2"
               >
                 {selected.length === 0 ? "변환할 파일을 체크하세요" : status === "done" ? "다시 변환" : "변환 시작"}
-              </button>
+              </StartButton>
             </>
           )}
         </section>
@@ -823,16 +824,15 @@ export default function HwpImageConverter() {
         {/* ----- 진행 및 결과 ----- */}
         <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
           <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-            <Terminal className="w-[18px] h-[18px] text-teal-400" /> 진행 및 결과
+            <Terminal className="w-[18px] h-[18px] text-mod-400" /> 진행 및 결과
             {running && (
-              <button
+              <CancelButton
                 onClick={cancelConvert}
-                disabled={cancelling}
+                cancelling={cancelling}
                 title="변환 취소 — 정리 중인 문서는 마무리하고 멈춤"
-                className="ml-auto shrink-0 flex items-center gap-1 px-3 py-1 rounded-lg bg-red-500 hover:bg-red-400 text-white text-[13px] font-bold tracking-normal shadow-md shadow-red-900/30 disabled:opacity-50 disabled:cursor-not-allowed transition-colors no-drag"
               >
-                <CircleStop className="w-4 h-4" /> {cancelling ? "취소하는 중…" : "변환 취소"}
-              </button>
+                변환 취소
+              </CancelButton>
             )}
             <ResetButton onClick={resetResult} disabled={busy} title="결과 초기화" className={running ? "" : "ml-auto"} />
           </h3>
@@ -844,13 +844,13 @@ export default function HwpImageConverter() {
                   pct={pct}
                   done={doneDocs}
                   total={runFiles.length}
-                  ring="stroke-teal-400"
-                  text="text-teal-300"
+                  ring="stroke-mod-400"
+                  text="text-mod-300"
                   title="전체 진행 — 끝난 문서 / 문서 수"
                 />
                 <div className="shrink-0 self-stretch w-px bg-line-strong" />
                 <Lanes>
-                  {/* 지금 문서 — 그림 n / N장(처음부터 끝까지 보임) + 단계 점 */}
+                  {/* 지금 문서 — 그림 n / N장(처음부터 끝까지 보임) + 단계 체크 상자 */}
                   <Lane
                     color="bg-amber-400"
                     pct={lanePct}
@@ -867,11 +867,12 @@ export default function HwpImageConverter() {
                     right={laneRight}
                     reserve={`${laneMax.toLocaleString()} / ${laneMax.toLocaleString()}장`}
                     below={
-                      <StepDots
+                      <StepChecks
                         steps={STEPS}
                         at={running ? (current?.step ? stepIndex(current.step) : -1) : allFinished ? STEPS.length : -1}
-                        activeText="text-amber-300"
-                        activeDot="bg-amber-400"
+                        activeText="text-mod-300"
+                        activeBorder="border-mod-400"
+                        doneBox="bg-mod-500 border-mod-500"
                         title={running && current?.step ? STEPS[stepIndex(current.step)].doing : undefined}
                       />
                     }
@@ -885,16 +886,11 @@ export default function HwpImageConverter() {
             )}
           </div>
 
-          <LogView entries={logs} accent="teal" />
+          <LogView entries={logs} />
 
           <div className="flex gap-2 mt-3 shrink-0">
             {status === "done" && outputDir && (
-              <button
-                onClick={() => openFolder(outputDir)}
-                className="flex-1 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors no-drag"
-              >
-                <FolderOpen className="w-[18px] h-[18px]" /> 폴더 열기
-              </button>
+              <OpenFolderButton path={outputDir} />
             )}
           </div>
         </section>

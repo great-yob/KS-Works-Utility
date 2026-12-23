@@ -9,6 +9,7 @@ import { useId, type ReactNode, type SVGProps } from "react";
  *  - 그림은 한 모양(16×15, 민트 하늘 · 흰 산 · 노란 해).
  *  - '하는 일'은 **라임 하나**: 오른쪽 아래 둥근 배지(합본 +, 이미지 변환 →) 또는 화살표(PDF 변환, PDF 압축).
  *    배지와 화살표의 테두리는 검정 — 라임이 흰 바탕에서도 서고, 다크에서는 배경에 묻혀 도려낸 듯 보인다.
+ *  - 목차 검토는 흰 편집용지 한 장(짙은 시안 제목 줄, 시안 항목 줄 · 점선 · 쪽번호) + 라임 ✓ 배지.
  *  - 표지 제작만 아이소메트릭 책(주황 책등 · 흰 앞표지 + 빨강 제목 띠 · 종이 단면, 파란 테두리, 둥근 외곽).
  * 규칙과 결정 과정은 docs/modules/theme.md "Sidebar icons".
  */
@@ -27,6 +28,7 @@ const C = {
   pdf: ["#EF5350", "#B42A27"],
   pic: ["#5CC0B1", "#2A8577"],
   spine: ["#FFA000", "#B36B00"],
+  toc: ["#06A6C9", "#046A82"],
 } as const;
 type Hue = keyof typeof C;
 
@@ -134,6 +136,15 @@ function Svg({ children, ...props }: IconProps & { children: ReactNode }) {
   );
 }
 
+/** 첨부 자리의 파일 아이콘 — 사이드바와 같은 한글 / PDF 문서 한 장(목차 검토의 첨부 영역). */
+export function FileIcon({ kind, ...props }: IconProps & { kind: "hwp" | "pdf" }) {
+  return (
+    <Svg {...props}>
+      <Doc x={3.2} y={1} k={1.1} kind={kind} />
+    </Svg>
+  );
+}
+
 /** 삽입그림 정리 — 뒤에 작은 한글 문서, 앞에 큰 그림(그림이 주인공). */
 export function HwpImageIcon(props: IconProps) {
   return (
@@ -231,6 +242,40 @@ export function PdfCompressIcon(props: IconProps) {
       <Doc x={4} y={6.4} k={1} squash={0.56} kind="pdf" />
       <Arrow d="M12 0.9V3.2" head="M9 2.9H15L12 6.8Z" />
       <Arrow d="M12 23.1V20.8" head="M9 21.1H15L12 17.2Z" />
+    </Svg>
+  );
+}
+
+/** 목차 검토 — 흰 편집용지 한 장(소유자: 편집용지는 흰색)에 시안 목차 줄(제목 · 항목 … 쪽번호) + 라임 '✓' 배지. */
+export function TocCheckIcon(props: IconProps) {
+  const k = 0.86;
+  const outline = pagePath(16, 20, 5);
+  const fold = "M11 0V4.2A0.8 0.8 0 0 0 11.8 5H16Z";
+  const rows = [8.6, 12.2, 15.8];
+  return (
+    <Svg {...props}>
+      <g transform={`translate(1.6 0.9) scale(${k})`}>
+        <path d={outline} fill={WHITE} />
+        <path d={fold} fill={C.toc[0]} />
+        <g stroke={C.toc[0]} strokeLinecap="round" fill={C.toc[0]}>
+          <path d="M3 4.4H8.2" stroke={C.toc[1]} strokeWidth={2.2} />
+          {rows.map((y) => (
+            <g key={y}>
+              <path d={`M3 ${y}H8.4`} strokeWidth={1.5} />
+              <circle cx={10.1} cy={y} r={0.5} stroke="none" />
+              <circle cx={11.6} cy={y} r={0.5} stroke="none" />
+              <path d={`M13.2 ${y}H13.6`} strokeWidth={1.5} />
+            </g>
+          ))}
+        </g>
+        <g stroke={C.toc[1]} strokeWidth={SW / k} strokeLinejoin="round">
+          <path d={outline} />
+          <path d={fold} />
+        </g>
+      </g>
+      <Badge>
+        <path d="M-2.4 0.1L-0.7 1.8L2.5 -1.6" strokeWidth={1.6} />
+      </Badge>
     </Svg>
   );
 }

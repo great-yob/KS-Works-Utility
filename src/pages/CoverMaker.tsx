@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, DragEvent } from "react";
-import { Sliders, Terminal, UploadCloud, FolderOpen, FileText, X, Hash } from "lucide-react";
+import { Sliders, Terminal, UploadCloud, FileText, X, Hash } from "lucide-react";
+import { OpenFolderButton, StartButton } from "../components/ActionButtons";
 import ResetButton from "../components/ResetButton";
 import LogView, { log, type LogEntry } from "../components/LogView";
 import Dropdown from "../components/Dropdown";
@@ -9,7 +10,6 @@ import gramIcon from "../assets/cover/gram.svg";
 import sizeIcon from "../assets/cover/size.svg";
 import pagesIcon from "../assets/cover/pages.svg";
 import { useReportBusy } from "../widget/useWidget";
-import { openFolder } from "../api";
 
 /**
  * 표지 제작 (KS-AutoCover 이식). 페이지수 · 용지 · 두께 · 인쇄 방식으로 책등 폭을 계산해, 편집 용지별
@@ -100,9 +100,8 @@ function CopyGlyph({ className }: { className?: string }) {
 }
 
 /**
- * 라임 버튼(KS-AutoCover의 MakeButton, 한글 아이콘은 뺌). done이면 민트 테두리 + 복사 아이콘.
- * 색은 KS-AutoCover의 라임 #C5EB3B · 민트 #46DED8(cover-lime · cover-mint, src/index.css). 다크는 1.25로 나눈 값 —
- * 앱 전체에 brightness-125가 걸려 있어 화면에는 원래 색으로 보인다(그대로 쓰면 노랑에 가깝게 떠서 페이지수 칸과 섞임).
+ * 표지 생성 버튼 — 다른 모듈과 같은 시작 버튼(StartButton). done(클립보드에 복사됨)이면 민트 테두리 + 복사 아이콘:
+ * KS-AutoCover의 민트 #46DED8(cover-mint, src/index.css). 다크는 1.25로 나눈 값 — 앱 전체에 brightness-125가 걸려 있다.
  */
 function MakeButton({
   text,
@@ -123,18 +122,20 @@ function MakeButton({
   onClick: () => void;
   title?: string;
 }) {
-  const base =
-    "shrink-0 w-full h-11 rounded-[11px] flex items-center justify-center gap-2 text-[15px] font-bold transition-all no-drag active:scale-[0.98] disabled:active:scale-100 disabled:cursor-not-allowed";
-  const look = disabled
-    ? "bg-ink/[0.04] border border-ink/[0.09] text-ink/30"
-    : done
-      ? "bg-cover-mint/[0.11] hover:bg-cover-mint/[0.17] border border-cover-mint/80 text-ink"
-      : "bg-cover-lime hover:bg-cover-lime-hover text-[#13170A] shadow-lg shadow-lime-900/20";
+  if (done && !disabled && !busy)
+    return (
+      <button
+        onClick={onClick}
+        title={title}
+        className="shrink-0 w-full py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 bg-cover-mint/[0.11] hover:bg-cover-mint/[0.17] border border-cover-mint/80 text-ink transition-all active:scale-95 no-drag"
+      >
+        <CopyGlyph className="w-[18px] h-[18px] text-ink" /> {doneText}
+      </button>
+    );
   return (
-    <button onClick={onClick} disabled={disabled || busy} title={title} className={`${base} ${look} ${busy ? "opacity-70" : ""}`}>
-      {done && !disabled && <CopyGlyph className="w-[18px] h-[18px] text-ink" />}
-      {busy ? busyText : done && !disabled ? doneText : text}
-    </button>
+    <StartButton onClick={onClick} disabled={disabled || busy} title={title}>
+      {busy ? busyText : text}
+    </StartButton>
   );
 }
 
@@ -473,7 +474,7 @@ export default function CoverMaker() {
       {/* ===== 옵션 ===== */}
       <section className="bg-well border border-line rounded-2xl p-4 flex flex-col min-h-0">
         <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-3 flex items-center gap-2 shrink-0">
-          <Sliders className="w-[18px] h-[18px] text-amber-400" /> 옵션
+          <Sliders className="w-[18px] h-[18px] text-mod-400" /> 옵션
           <ResetButton onClick={resetOptions} disabled={!info} title="옵션 초기화" />
         </h3>
 
@@ -536,7 +537,7 @@ export default function CoverMaker() {
           {/* ----- 페이지수 입력 ----- */}
           <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
             <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-              <Hash className="w-[18px] h-[18px] text-amber-400" /> 페이지수 입력
+              <Hash className="w-[18px] h-[18px] text-mod-400" /> 페이지수 입력
               <ResetButton onClick={() => setPagesText("")} disabled={!pagesText} title="페이지수 지우기" />
             </h3>
 
@@ -588,11 +589,11 @@ export default function CoverMaker() {
             onDragLeave={() => setDragActive(false)}
             onDrop={handleDrop}
             className={`bg-panel border rounded-2xl p-4 flex flex-col min-h-0 transition-colors ${
-              dragActive ? "border-amber-400/60 bg-amber-500/[0.06]" : "border-line"
+              dragActive ? "border-mod-400/60 bg-mod-500/[0.06]" : "border-line"
             }`}
           >
             <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-              <UploadCloud className="w-[18px] h-[18px] text-amber-400" /> 원고 첨부
+              <UploadCloud className="w-[18px] h-[18px] text-mod-400" /> 원고 첨부
               <ResetButton onClick={detach} disabled={!attached || making === "beside"} title="첨부 파일 지우기" />
             </h3>
 
@@ -600,7 +601,7 @@ export default function CoverMaker() {
 
             {attached ? (
               <div className="flex-1 min-h-0 flex items-center gap-3 px-3.5 rounded-xl border border-line-strong bg-shade/20">
-                <FileText className="w-7 h-7 shrink-0 text-amber-400" />
+                <FileText className="w-7 h-7 shrink-0 text-mod-400" />
                 <div className="min-w-0 flex-1">
                   <div className="text-base font-semibold text-ink truncate" title={attached}>
                     {baseName(attached)}
@@ -635,10 +636,10 @@ export default function CoverMaker() {
               <div
                 onClick={() => fileInputRef.current?.click()}
                 className={`flex-1 min-h-0 border-2 border-dashed rounded-xl flex items-center gap-3 px-4 transition-all cursor-pointer no-drag ${
-                  dragActive ? "border-amber-400 bg-amber-500/10" : "border-line-strong hover:border-ink/20 hover:bg-ink/[0.03]"
+                  dragActive ? "border-mod-400 bg-mod-500/10" : "border-line-strong hover:border-ink/20 hover:bg-ink/[0.03]"
                 }`}
               >
-                <UploadCloud className="w-8 h-8 shrink-0 text-amber-400" />
+                <UploadCloud className="w-8 h-8 shrink-0 text-mod-400" />
                 <div className="min-w-0">
                   <p className="text-ink text-sm font-medium">HWP/HWPX 첨부</p>
                   <p className="text-slate-500 text-[13px] mt-0.5 truncate">표지로 쓸 원고파일을 첨부하세요</p>
@@ -662,7 +663,7 @@ export default function CoverMaker() {
         {/* ----- 진행 및 결과 ----- */}
         <section className="bg-panel border border-line rounded-2xl p-4 flex flex-col min-h-0">
           <h3 className="text-slate-300 text-[15px] font-bold tracking-wide mb-2 flex items-center gap-2 shrink-0">
-            <Terminal className="w-[18px] h-[18px] text-amber-400" /> 진행 및 결과
+            <Terminal className="w-[18px] h-[18px] text-mod-400" /> 진행 및 결과
             <ResetButton onClick={resetResult} disabled={logs.length === 0 && !lastDir} title="결과 초기화" />
           </h3>
 
@@ -673,16 +674,11 @@ export default function CoverMaker() {
             summary={summary}
           />
 
-          <LogView entries={logs} accent="amber" />
+          <LogView entries={logs} />
 
           {lastDir && (
             <div className="flex gap-2 mt-3 shrink-0">
-              <button
-                onClick={() => openFolder(lastDir)}
-                className="flex-1 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors no-drag"
-              >
-                <FolderOpen className="w-[18px] h-[18px]" /> 폴더 열기
-              </button>
+              <OpenFolderButton path={lastDir} />
             </div>
           )}
         </section>
