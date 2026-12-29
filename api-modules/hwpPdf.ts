@@ -120,7 +120,7 @@ export const hwpPdfModule: ApiModule = {
         return res.status(400).json({ error: `파일을 찾을 수 없습니다: ${missing}` });
       }
       const version = ["2010", "2007", "2022"].includes(req.body?.version) ? req.body.version : "2010";
-      const font = req.body?.font === "outline" ? "outline" : "auto";
+      const font = req.body?.font === "auto" ? "auto" : "outline"; // 기본 = 윤곽선
       let range: { from: number; to: number } | undefined;
       if (req.body?.range) {
         const page = (v: unknown) => (Number.isInteger(v) && (v as number) >= 1 ? (v as number) : NaN);

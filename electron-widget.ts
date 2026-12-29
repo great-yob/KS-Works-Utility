@@ -586,5 +586,14 @@ export function setupWidget(d: Deps) {
       main.setSkipTaskbar(true);
       showDock();
     },
+    /** 켜져 있는데 또 실행했을 때 — 지금 모드 그대로 맨 앞으로. 안 보이는 창은 막 나타나는 중이니 둔다. */
+    raise() {
+      if (main.isDestroyed()) return;
+      if (main.isMinimized()) main.restore();
+      if (main.isVisible()) return main.focus(); // 앱, 또는 열린 패널(독은 늘 그 위에 따라온다)
+      if (state.mode !== 'widget' || !dock || dock.isDestroyed() || !dock.isVisible()) return;
+      fitDock(); // 독이 안 보여서 다시 실행했을 수도 있다
+      dock.focus();
+    },
   };
 }

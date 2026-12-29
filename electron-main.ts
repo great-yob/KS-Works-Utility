@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, nativeTheme, screen } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, screen } from 'electron';
 import path from 'path';
 import os from 'os';
 import fs from 'fs';
@@ -81,6 +81,12 @@ function applyWindowTheme(theme: AppTheme) {
 // otherwise → it shared the installed app's settings.json, Chromium prefs (per-host zoom) and logs, and
 // test clean-up deleted a user's real 미니 위젯 settings (2026-12-14). Must run before the app is ready.
 if (!app.isPackaged) app.setPath('userData', path.join(app.getPath('appData'), 'ks-works-utility-dev'));
+
+// One app at a time. The lock belongs to the userData folder, so it must come after the line above: a
+// development run and the installed app don't block each other. The second process only tells the first
+// one ('second-instance') and quits — see the end of this file.
+const isFirstInstance = app.requestSingleInstanceLock();
+let raiseApp: (() => void) | null = null;
 
 // Force production environment in Electron so Vite dev server isn't started
 process.env.NODE_ENV = 'production';
@@ -215,6 +221,7 @@ async function createWindow() {
       writeSettings,
       broadcastSettings,
     });
+    raiseApp = widget.raise;
     // Start in the mode the app was last closed in.
     widget.start(readSettings().mode === 'widget' ? 'widget' : 'app');
     // Chromium stores the zoom per host and restores it on load — a panel zoom from the widget (or an
@@ -240,10 +247,19 @@ async function createWindow() {
     win.loadURL(url);
   } catch (error) {
     console.error("Failed to start server or create window:", error);
+    // Never stay alive without a window: it would hold the single-instance lock and every later start
+    // would quit silently.
+    dialog.showErrorBox('KS-Utility', `앱을 시작하지 못했습니다.\n\n${(error as Error)?.message || error}`);
+    app.quit();
   }
 }
 
-app.whenReady().then(createWindow);
+if (isFirstInstance) {
+  app.on('second-instance', () => raiseApp?.());
+  app.whenReady().then(createWindow);
+} else {
+  app.quit();
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

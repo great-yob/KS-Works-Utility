@@ -204,7 +204,7 @@ export default function DockApp() {
                 <Settings className="w-[18px] h-[18px]" />
               </button>
               {updateReady && (
-                <span className="pointer-events-none absolute top-1 right-0.5 w-2.5 h-2.5 rounded-full bg-blue-400 ring-2 ring-raised" />
+                <span className="pointer-events-none absolute top-1 right-0.5 w-2.5 h-2.5 rounded-full bg-blue-400 ring-2 ring-dock" />
               )}
               {hover === -1 && !menu && (
                 <span className={`${TOOLTIP[tipDir]} !left-0 !translate-x-0`}>

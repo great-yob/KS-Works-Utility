@@ -100,7 +100,7 @@ type Scope = "all" | "range";
 /** from/to = 입력 칸의 글자 그대로(숫자만) — 변환할 쪽은 pageRange()가 읽는다 */
 type Options = { version: Version["id"]; font: Font; scope: Scope; from: string; to: string };
 
-const DEFAULT_OPTIONS: Options = { version: "2010", font: "auto", scope: "all", from: "", to: "" };
+const DEFAULT_OPTIONS: Options = { version: "2010", font: "outline", scope: "all", from: "", to: "" };
 const CANCELLED = "취소되었습니다"; // hwp_topdf가 취소한 문서에 다는 이유
 
 /** 체크 상자 카드(삽입그림 정리의 추가 기능처럼). 둘 중 하나만 켜진다 — 문서 전체가 기본이고, 페이지 선택을
